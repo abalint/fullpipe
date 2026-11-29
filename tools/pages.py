@@ -91,11 +91,14 @@ def fetch_thread(ref, log=print):
     return r.content.decode(enc, errors="replace")
 
 
+# Tolerant of extra attributes: the 2026-11 markup (read.cgi ver 07.8.46)
+# added schema.org itemprop/itemscope attributes to the post div, the name
+# span and the content div, and turned the date <span> into a <time>.
 _POST_RE = re.compile(
-    r'<div id="(?P<n>\d+)" [^>]*data-userid="(?P<uid>[^"]*)"[^>]*class="clear post">'
-    r'.*?<span class="postusername">(?P<name>.*?)</span>'
-    r'.*?<span class="date">(?P<date>[^<]*)</span>'
-    r'.*?<div class="post-content">(?P<content>.*?)</div></div>',
+    r'<div id="(?P<n>\d+)" [^>]*data-userid="(?P<uid>[^"]*)"[^>]*class="clear post"[^>]*>'
+    r'.*?<span class="postusername"[^>]*>(?P<name>.*?)</span>'
+    r'.*?<(?:span|time) class="date"[^>]*>(?P<date>[^<]*)</(?:span|time)>'
+    r'.*?<div class="post-content"[^>]*>(?P<content>.*?)</div></div>',
     re.S)
 
 

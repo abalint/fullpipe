@@ -193,6 +193,29 @@ CREATE TABLE IF NOT EXISTS freq (
 -- Fitted models (DESIGN.md — Adaptive confirm model): name → JSON params.
 -- 'confirm' is the think-you-know scorer (ledger/confirm_model.py), refit by
 -- promote as claims accrue; lemmas.confirm_score is its P(known) projection.
+-- What the learner DID, beyond playing and marking (2026-11-29): the raw
+-- material for learning what they enjoy without asking them. Append-only.
+--   choice   a video was started; data.offered = every ready, unwatched
+--            video that was on offer at that moment (what was passed over
+--            is the informative half), data.surface = where it was picked
+--            data.via = "list" (picked by hand) | "auto" (the player rolled
+--            on to it) | "skip" (arrived by skipping the one before)
+--   skip     the player's skip button: data.fraction = how far in, data.to
+--            = what it moved on to. The clearest "not this" there is
+--   removed  a queue row was deleted; data = a snapshot of the episode
+--            (title, channel, genre, format, duration, state) and how much
+--            of it had been played — so a delete without watching survives
+--            the ledger unwind as the negative it is
+CREATE TABLE IF NOT EXISTS behavior_events (
+    id         TEXT PRIMARY KEY,   -- client-minted (outbox replay dedupe) or server uuid
+    kind       TEXT NOT NULL,
+    episode_id TEXT NOT NULL,
+    ts         TEXT NOT NULL,
+    data       TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_behavior_episode ON behavior_events(episode_id);
+CREATE INDEX IF NOT EXISTS idx_behavior_kind ON behavior_events(kind, ts);
+
 CREATE TABLE IF NOT EXISTS models (
     name       TEXT PRIMARY KEY,
     params     TEXT NOT NULL,

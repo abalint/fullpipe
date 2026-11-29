@@ -66,7 +66,10 @@ def open_queue(db_path, check_same_thread=True):
         conn.execute("ALTER TABLE jobs ADD COLUMN passive INTEGER NOT NULL DEFAULT 0")
         conn.commit()
     for col, decl in (("series", "series TEXT"), ("series_title", "series_title TEXT"),
-                      ("ep_no", "ep_no INTEGER")):
+                      ("ep_no", "ep_no INTEGER"),
+                      # light = a news clip (tools.news attach): Stage 1 only,
+                      # never curated, lands straight on `staged`
+                      ("light", "light INTEGER NOT NULL DEFAULT 0")):
         if col not in cols:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {decl}")
             conn.commit()
@@ -101,6 +104,7 @@ def job_dict(row):
     # is the best identifier we have, so present it as such.
     d["episode_id"] = d["episode_id"] or d["id"]
     d["passive"] = bool(d.get("passive"))
+    d["light"] = bool(d.get("light"))
     d.pop("debrief", None)  # retired flag; still a column in pre-2026-09 queue.db files
     # Pages / manga are marked by their id prefix (page_episode_id,
     # manga_episode_id) — derived, not stored, so older rows need no migration.
@@ -110,23 +114,31 @@ def job_dict(row):
 
 def job_kind(job_id):
     """'page' (5ch thread, tools.pages) · 'manga' (a volume, tools.manga) ·
-    'episode' (everything that plays)."""
+    'news' (a front-page item, tools.news — never a queue row, but its
+    episode id reaches /taps and /watched like any other) · 'episode'
+    (everything that plays)."""
     if job_id.startswith("page_"):
         return "page"
     if job_id.startswith("manga_"):
         return "manga"
+    if job_id.startswith("news_"):
+        return "news"
     return "episode"
 
 
 def is_text_kind(job_id):
     """Read, not played: no video, no cards, no card selection on taps."""
-    return job_kind(job_id) in ("page", "manga")
+    return job_kind(job_id) in ("page", "manga", "news")
 
 
-def enqueue(conn, source, *, title=None, series=None, series_title=None, ep_no=None):
+def enqueue(conn, source, *, title=None, series=None, series_title=None, ep_no=None,
+            light=False):
     """Idempotent enqueue. Returns (job, created). Series episodes
     (tools.series) pass their playlist identity so the phone can group and
-    order them before Stage 1 has run."""
+    order them before Stage 1 has run. `light` marks a short news clip
+    (tools.news attach): the worker stops after Stage 1 and stages it — no
+    curation, no cards, not part of the watchable stock. An existing job
+    keeps the weight it was queued with."""
     job_id = derive_job_id(source)
     ts = now_iso()
     existing = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
@@ -140,9 +152,9 @@ def enqueue(conn, source, *, title=None, series=None, series_title=None, ep_no=N
                 "SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()), False
         return job_dict(existing), False
     conn.execute(
-        "INSERT INTO jobs (id, source, title, series, series_title, ep_no, state, "
-        "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
-        (job_id, source, title, series, series_title, ep_no, ts, ts))
+        "INSERT INTO jobs (id, source, title, series, series_title, ep_no, light, state, "
+        "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
+        (job_id, source, title, series, series_title, ep_no, 1 if light else 0, ts, ts))
     conn.commit()
     return job_dict(conn.execute(
         "SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()), True

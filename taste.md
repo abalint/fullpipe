@@ -4,6 +4,42 @@
 as of 2026-09-29; 62 of them added since the previous digest of 2026-09-17, plus the
 first four whole-series verdicts). This is what /recommend ranks against. Edit freely.*
 
+## What the user has said he wants (standing — every pass serves this unasked)
+
+*His own words, newest first. These outrank anything inferred from ratings
+below, and a bare `/recommend` acts on them without being told. A statement
+stays until he says otherwise; "sick of X" is an appetite, not a ban — bring a
+kind back in small doses after a few weeks, and watch what he does with it.*
+
+- **2026-11-29 — the system must work on its own.** "you shouldnt have to ask for
+  anything, it should work on its own." "i want an endless stream of enjoyable
+  content that keeps me engaged … active learning from constant activity and
+  adapting and experimenting with different lanes as time goes on."
+- **2026-11-28 → 29 carries no behavioural signal.** He emptied the queue on the
+  29th because the system was being switched over, not as a verdict on what was
+  in it ("nothing i did in the last 24 hours is a signal"). Do not read those
+  deletions, or anything unplayed from those two days, as taste.
+- **2026-11-29 — more good videos; curated.** "i want curated videos that i will
+  like. i dont want to watch 500 travel vlogs." Travel vlogs: "i want them
+  sometimes, i dont want them all the time."
+- **2026-11-29 — keep the niche discovery.** "i dont want to lose all the niche
+  stuff i dont know exist in replacement of mass apeal garbage."
+- **2026-11-29 — creators he expected and never got.** "i dont think i have ever
+  been recommended setti seven or sushi ramen." (すしらーめん《りく》 was sitting
+  unjudged in the candidate pool. High-craft, creator-driven entertainment has
+  had no lane.)
+- **2026-11-28 — ideas content, the thing he leaves Japanese for.** "religous and
+  philosophy debates, math podcasts like numberfile, random science from niel
+  degrass tyson or vsauce." A standing share of every pass: Japanese maths,
+  science, philosophy, religion — real people, not synthetic voices.
+- **2026-11-01, again 2026-11-29 — tired of audio dramas.** "I'm getting sick of
+  audio dramas." (2026-09-03 he had asked for them.)
+- **2026-11-28 — the daily shape.** Audio first thing (something easy, ~80 %
+  comprehensible, then news), video and reading through the day, audio again at
+  night.
+- **How he rates (2026-11-29):** thumbs now, not stars — 👎👎 👎 👍 👍👍. A lane
+  averaging "ok" is not failing; do not rank kinds by mean rating.
+
 ## Read this first: what the instrument can and can't tell us
 
 Each episode has **one** number, recorded **once**, minutes after watching. That

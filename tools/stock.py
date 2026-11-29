@@ -61,7 +61,8 @@ IN_FLIGHT = ("queued",) + q.STAGE1_STATES
 
 
 def is_youtube_job(job):
-    return job["id"].startswith("yt_") and not job.get("series")
+    return (job["id"].startswith("yt_") and not job.get("series")
+            and not job.get("light"))  # news clips (tools.news attach) are not stock
 
 
 def settings(cfg, **overrides):

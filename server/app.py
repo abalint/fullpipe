@@ -9,6 +9,7 @@ Run:
 """
 
 import argparse
+import json
 import contextvars
 import shutil
 import subprocess
@@ -37,6 +38,7 @@ from tools import library as lib  # noqa: E402
 from tools import series as series_tool
 from tools import manga as manga_tool  # noqa: E402
 from tools import ambience as ambience_tool  # noqa: E402
+from tools import news as news_tool  # noqa: E402
 from tools._staging import (  # noqa: E402
     downloads_dir, episode_dir, load_coverage, load_transcript, read_json, video_file)
 from tools.render import build_prep_data  # noqa: E402
@@ -178,6 +180,12 @@ def create_app(cfg, start_worker=True):
         if start_worker:
             worker = Worker(cfg, queue_db_path(cfg))
             worker.start()
+            # Fill the job list's duration / comprehensibility caches now, off
+            # the request path. Cold, the first GET /jobs after a restart
+            # ffprobes every staged video — 25 s with ~340 jobs (2026-11-29) —
+            # and the phone gives up at 6 s and reports the server offline.
+            threading.Thread(target=app.state.warm_job_cache,
+                             name="warm-job-cache", daemon=True).start()
         yield
         if worker:
             worker.stop()
@@ -309,6 +317,48 @@ def create_app(cfg, start_worker=True):
             comps[episode_id] = val
         return val
 
+    # Durations and comprehensibility never change once staged, so they are
+    # kept on disk between restarts: a restart then answers its first
+    # GET /jobs from the file instead of ffprobing ~340 videos (many of them
+    # over the network share) while the phone's 6 s timeout runs out.
+    job_cache_path = Path(cfg["work_dir"]).expanduser() / "job_cache.json"
+    try:
+        _saved = json.loads(job_cache_path.read_text(encoding="utf-8"))
+        durations.update(_saved.get("durations") or {})
+        comps.update(_saved.get("comps") or {})
+    except (OSError, ValueError):
+        pass
+
+    def _warm_job_cache():
+        """Look up every job's duration and comprehensibility once (startup,
+        background, several at a time) so no phone request has to, then
+        save the cache for the next restart."""
+        from concurrent.futures import ThreadPoolExecutor
+        try:
+            conn = q.open_queue(queue_db_path(cfg))
+            try:
+                ids = [j["episode_id"] for j in q.list_jobs(conn)]
+            finally:
+                conn.close()
+            live = set(ids)
+            for stale in [k for k in list(durations) if k not in live]:
+                durations.pop(stale, None)
+            for stale in [k for k in list(comps) if k not in live]:
+                comps.pop(stale, None)
+
+            def one(ep):
+                _duration(ep)
+                _comprehensibility(ep)
+
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                list(ex.map(one, ids))
+            job_cache_path.write_text(
+                json.dumps({"durations": durations, "comps": comps}), encoding="utf-8")
+        except Exception as e:  # a cold cache is slow, not broken
+            print(f"job cache warm-up failed: {str(e)[:200]}", file=sys.stderr)
+
+    app.state.warm_job_cache = _warm_job_cache
+
     def _meta():
         """episode_id → {genre, format, channel} from the ledger's episode row:
         genre/format are /immerse's curation labels (English, categorical —
@@ -416,6 +466,16 @@ def create_app(cfg, start_worker=True):
             raise HTTPException(
                 409, "cards are being pushed to Anki — wait for the close-out to finish")
         ep = job["episode_id"]
+        # a delete is behaviour worth keeping: note what this was and how far
+        # it got BEFORE the unwind erases an unwatched episode's row
+        try:
+            lconn = ledger_conn()
+            lc.record_behavior(lconn, "removed", ep, {
+                **lc.episode_snapshot(lconn, ep),
+                "state": job["state"], "light": bool(job.get("light")),
+                "job_title": job.get("title")})
+        except Exception as e:  # never block a delete on bookkeeping
+            print(f"behaviour log (removed {ep}) failed: {str(e)[:200]}", file=sys.stderr)
         files_removed = 0
         d = episode_dir(cfg, ep)
         if d.exists():
@@ -483,6 +543,52 @@ def create_app(cfg, start_worker=True):
         if not path.exists():
             raise HTTPException(404, f"no staged page for {episode_id}")
         return read_json(path)
+
+    @app.get("/frontpage", dependencies=[Depends(auth)])
+    def get_frontpage(date: str | None = None):
+        """The newsroom's edition for a day (default: the latest built) —
+        NEWSROOM.md. `status` is the nightly run's own line (built / failed /
+        waiting); each item carries `read` from the ledger's finished marker;
+        `dates` lists every edition on disk, newest first, for paging back.
+        An install with no edition yet answers an empty one, not a 404."""
+        try:
+            day = date or news_tool.latest_edition_date(cfg)
+            edition = (news_tool.load_edition(cfg, day) if day
+                       else {"date": None, "status": None, "items": []})
+        except news_tool.ArticleError as e:
+            raise HTTPException(422, str(e))
+        ids = [it["id"] for it in edition["items"]]
+        read = set()
+        if ids:
+            marks = ",".join("?" * len(ids))
+            read = {r[0] for r in ledger_conn().execute(
+                f"SELECT id FROM episodes WHERE watched = 1 AND id IN ({marks})", ids)}
+        d = news_tool.editions_dir(cfg)
+        dates = sorted((p.stem for p in d.glob("*.json")), reverse=True) if d.exists() else []
+        return {**edition,
+                "items": [{**it, "read": it["id"] in read} for it in edition["items"]],
+                "dates": dates}
+
+    @app.get("/news/{episode_id}", dependencies=[Depends(auth)])
+    def get_news(episode_id: str):
+        """One front-page item's reader structure (tools.news): blocks
+        (headline · summary · note · body · reaction) as runs of sentence
+        idxs into /transcript, plus its sources and origin."""
+        path = episode_dir(cfg, episode_id) / "news.json"
+        if not news_tool.is_news_id(episode_id) or not path.exists():
+            raise HTTPException(404, f"no staged news item for {episode_id}")
+        return read_json(path)
+
+    @app.post("/news/{episode_id}/dismiss", dependencies=[Depends(auth)])
+    def post_news_dismiss(episode_id: str, body: dict | None = None):
+        """Swipe an item off the front page: `{dismissed: true|false}`
+        (default true). Sets a flag on its edition row — files and ledger
+        untouched, reversible, idempotent. Rides back on GET /frontpage."""
+        try:
+            return news_tool.set_dismissed(
+                cfg, episode_id, bool((body or {}).get("dismissed", True)))
+        except KeyError:
+            raise HTTPException(404, f"no edition lists {episode_id}")
 
     @app.get("/manga/library", dependencies=[Depends(auth)])
     def get_manga_library(refresh: bool = False):
@@ -1229,6 +1335,50 @@ def create_app(cfg, start_worker=True):
         return {"sessions": lc.query_view_sessions(ledger_conn(), since=since)}
 
     # --- journal (the phone's Journal tab) ---------------------------------------------
+
+    @app.post("/events", dependencies=[Depends(auth)])
+    def post_event(body: dict):
+        """One behaviour event from the phone (schema.sql — behavior_events).
+        Today: `{id, kind: "choice", episode_id, at, surface, offered:[{id,
+        on_phone}], series?}` — a video was started, and `offered` is every
+        ready, unwatched video that was on offer at that moment. Idempotent
+        on the client-minted `id` (outbox replay). Never judged, never shown:
+        raw material for learning what the user reaches for."""
+        kind = (body.get("kind") or "").strip()
+        ep = (body.get("episode_id") or "").strip()
+        if kind not in ("choice", "skip"):
+            raise HTTPException(422, f"unknown event kind: {kind!r}")
+        if not ep:
+            raise HTTPException(422, "missing episode_id")
+        if kind == "skip":
+            # the player's skip button: {fraction, secs, to, series}
+            data = {k: body.get(k) for k in ("fraction", "secs", "to")}
+            data["series"] = bool(body.get("series"))
+        else:
+            offered = body.get("offered") or []
+            if not isinstance(offered, list) or len(offered) > 500:
+                raise HTTPException(422, "offered must be a list")
+            data = {"surface": body.get("surface"), "offered": offered,
+                    "series": bool(body.get("series")),
+                    "via": body.get("via") if body.get("via") in ("auto", "skip") else "list"}
+        return lc.record_behavior(ledger_conn(), kind, ep, data,
+                                  event_id=body.get("id"), ts=body.get("at"))
+
+    @app.get("/upnext", dependencies=[Depends(auth)])
+    def get_upnext():
+        """What the player should roll on to after a standalone video
+        (tools.engage.upnext): the ready, unwatched videos in the order the
+        engagement model would try them — a randomised ranking (better bets
+        earlier, but everything gets its turn), reshuffled once a day.
+        `{order: [episode_id…], scores: {id: p}, policy}`; an install with no
+        model yet answers a plain shuffle. The lists themselves are not
+        reordered: this only feeds autoplay and the skip button."""
+        from tools import engage
+        ready = [j["episode_id"] for j in q.list_jobs(queue_conn())
+                 if j["state"] in ("prepared", "curating", "staged", "reconciled")
+                 and j["kind"] == "episode" and not j.get("light")
+                 and not j.get("series") and not j.get("passive")]
+        return engage.upnext(ledger_conn(), ready)
 
     @app.post("/journal", dependencies=[Depends(auth)])
     def post_journal(body: dict):

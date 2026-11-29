@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- fullPipe night run (skills/nightly): once a night at 01:15, after the
+     1am usage-allowance reset. launchd starts tools/nightly.sh, which runs
+     one headless /nightly session and exits — nothing stays running.
+     A run missed because the Mac was asleep fires when it next wakes.
+
+     Needs, once, at the machine:
+       - Full Disk Access for /bin/zsh (System Settings → Privacy & Security),
+         or launchd cannot read the repo under ~/Documents (exit 126).
+       - a nightly wake:  sudo pmset repeat wakeorpoweron MTWRFSU 01:10:00
+
+     Install:
+       cp server/app.fullpipe.nightly.plist ~/Library/LaunchAgents/
+       launchctl load ~/Library/LaunchAgents/app.fullpipe.nightly.plist
+     Run now:  launchctl start app.fullpipe.nightly     (or tools/nightly.sh)
+     Logs:     ~/immersion/nightly/<day>.jsonl · <day>.err · launcher.log
+     Stop:     launchctl unload ~/Library/LaunchAgents/app.fullpipe.nightly.plist -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>app.fullpipe.nightly</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/zsh</string>
+        <string>/Users/andrew/Documents/code/anki/fullPipe/tools/nightly.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/andrew/Documents/code/anki/fullPipe</string>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>1</integer>
+        <key>Minute</key>
+        <integer>15</integer>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>/Users/andrew/immersion/nightly/launchd.out</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/andrew/immersion/nightly/launchd.err</string>
+</dict>
+</plist>

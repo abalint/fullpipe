@@ -99,6 +99,15 @@ already failed.
      playful end of the record (quirky experiments) over docs.
    - **Novelty demand.** "new", "fresh", "different", "surprise me", "outside my
      usual", "don't box me in" → explore-heavy.
+   **Standing lanes come first.** Whatever `taste.md`'s first section asks for
+   on a standing basis is served on every bare pass before the quota is
+   filled — today: about a quarter of the hours on **ideas content**
+   (maths, science, philosophy, religion, by real people), and at least one
+   or two **high-craft creator-driven** picks judged from the standing
+   candidate pool (`harvest list --status new` holds thousands never looked
+   at). An ideas pick from a cluster he has never sampled also counts toward
+   the explore quota; a creator pick does not.
+
    **The quota is hard and structural:** bare open pass → at least **half** the
    picks from the explore lane; explicit novelty ask → at least **two-thirds**;
    `about <topic>` mode → at least a quarter (unsampled angles *on the topic*
@@ -113,7 +122,24 @@ already failed.
 $PY -m tools.harvest seeds   # rated[], channels[], liked_video_ids[], blocked_channel_ids[], watched_count
 ```
 
-Read it, plus `taste.md` if it exists. Build a working model of the taste from:
+Read it, plus `taste.md` if it exists — **starting with its first section,
+"What the user has said he wants"**. Those standing statements are part of
+every pass, including a bare one: nobody should have to repeat them in the ask.
+Then look at what he actually did with what was sent:
+
+```sh
+$PY -m tools.engage recent      # the last 30 days: the mix by genre / format / channel,
+                                # and what was replayed, dropped early, skipped, or
+                                # deleted without being played
+```
+
+Use it as a judge would, not as a rule table: a batch deleted unwatched is the
+clearest "not this" there is — do not hand back its shape; a kind that has
+filled the recent mix can rest without being banned; something replayed is
+worth more than something merely finished (he finishes most things). Say in
+the pass summary what you saw and what you changed because of it.
+
+Build a working model of the taste from:
 
 - **rated[]** — the post-watch survey per episode (SURVEY.md): `{title, channel,
   rating, tags[], genre, format, topics[], axes{}, axis_valid{}, difficulty,
@@ -278,8 +304,11 @@ touch an explore candidate.
   down-weighted but still eligible (Step 1),
 - **− expertise-redundancy** — down-rank domains tagged `already_knew` or rated low,
 - **− repetition** — don't stack one channel/format/topic; spread them,
-- **glance-fit** — does it read like the calm, curious, learnable content they like
-  (vs engagement-bait drama, rage-clickbait, brand-drama, overlong 総集編 unless matched).
+- **glance-fit** — does it read like something made with care by someone with
+  a reason to make it (vs rage-clickbait, brand-drama, overlong 総集編 unless
+  matched). Energy level is not a criterion: a loud, fast, high-production
+  creator is as eligible as a quiet one (2026-11-29 — the old wording, "calm,
+  curious, learnable", kept that whole kind out).
 
 **Explore lane — taste-fit is forbidden as a criterion.** "Doesn't look like
 what they rate high" is a *disqualifying reason to drop an explore candidate*,
@@ -311,6 +340,32 @@ the novel ones never reached the judge.
 
 Land on the requested count (default 6–8), quota satisfied.
 
+**Fetch once, then check (2026-11-29).** As soon as you have a longlist —
+before the speech gate, the coverage estimate or the audition — fetch
+everything those steps need in one go:
+
+```sh
+$PY -m tools.harvest probe <id> <id> …        # metadata + ja-orig captions, 3 at a time, cached
+$PY -m tools.harvest audition <id> <id> …     # description, synthetic-voice credit words,
+                                              # and what is said at the opening and the middle
+```
+
+`gate-speech` and `estimate-coverage` read the same cache, so after `probe`
+they return at once. Never fetch a video's captions or description any
+other way: the old one-fetch-per-check pattern made a 20-pick selection
+take half an hour.
+
+**Audition the shortlist — titles are not enough (2026-11-29).** Everything
+above is judged from metadata. Before a video is picked, read part of its
+captions (the free ASR track Step 4.6 already fetches; the opening minutes and
+a stretch from the middle) and answer one question: *is this worth an hour of
+someone's attention?* — a person with something to say and the craft to say
+it, delivering what the title promises. Drop the thin, the padded, the
+compilation, the one whose hook is the title. An explore cluster earns a slot
+only through a specimen that passes; if none does, the cluster waits for a
+later pass. One line per pick on what you found. This is the difference
+between a harvest and a curation, and it applies to both lanes.
+
 **Synthetic-TTS voices are hard-filtered — and it's a two-tier filter you back
 up.** The user can't listen to the ゆっくり / VOICEROID / VOICEVOX / ずんだもん
 synthetic-narrator voice. Tier 1 is deterministic: `harvest run` marks candidates
@@ -319,7 +374,13 @@ whose title/channel hit `discover.format_blocklist` (config.json) as `status=
 **you**: those formats brand themselves in the title, but an occasional one uses
 the voice without labeling it (an unfamiliar VOICEROID character, an unbranded
 TTS channel). If you recognize a candidate as synthetic-TTS narration, **drop it
-and `set-status <id> dismissed`**, even though it passed Tier 1. When unsure,
+and `set-status <id> dismissed`**, even though it passed Tier 1. Tier 3 is the
+description: for every video on the shortlist, read `harvest audition`'s
+`tts_markers` and `description` (a marker is a reason to look, not a verdict
+— one credited jingle in a human-voiced video is fine; narration is not) and the channel text for the credit that
+synthetic narration almost always carries — VOICEVOX, VOICEROID, ゆっくり,
+合成音声, AI音声, CoeFont, 音読さん, a named voice character. A VOICEVOX-read
+video reached the user on 2026-11-28 because nothing read the description. When unsure,
 say so in the pick's line rather than silently including it. (If the user ever
 wants to see what got auto-filtered: `harvest list --status filtered`; to tune
 the list, edit `discover.format_blocklist` then `harvest refilter`.)
@@ -565,8 +626,10 @@ episode: coverage, card count, anything notable). Act on red flags yourself:
 | `related` returns nothing for a seed | InnerTube `/next` shape changed or bot-checked | fine — search + rss still carry the run; if persistent, bump `INNERTUBE_CLIENT_VERSION` in `tools/harvest.py` |
 | `search` empty for a query | yt-dlp bot-check or too-narrow query | broaden the query; if all queries fail, the IP may be flagged — try later |
 | `gate-speech` → most picks `silent`/`unknown` | yt-dlp bot-check ("Sign in to confirm you're not a bot") — probes pass config `youtube.cookie_browser` (Firefox's live jar) since 2026-10-25, so this now means the jar is stale/logged out or extraction broke | run one by hand: `.venv/bin/yt-dlp --cookies-from-browser firefox --list-subs <url>`; if it works, re-run the gate with `--recheck`; if not, say so, lean on judgment, don't drop everything |
+| `gate-speech` → all `unknown` and a hand probe says `The page needs to be reloaded` / `n challenge solving failed`; Stage 1 downloads fail the same way | yt-dlp too old for YouTube's current player (2026-11-25: 2026.08.19 broke; the cookie jar looked guilty but wasn't) | `.venv/bin/python -m pip install -U "yt-dlp[default]"` (don't do it while a download is running: the binary swap fails in-flight jobs), then `jobqueue set-state <id> queued` for the failed jobs and re-run the gate with `--recheck` |
 | `estimate-coverage` → all `no_caption` | yt-dlp bot-check / IP flagged (caption fetch failing), not genuinely caption-less | same as above — the estimate can't vouch; fall back to judgment and say the number's missing, don't drop everything |
 | `estimate-coverage` `pct` reads implausibly low | raw-ASR bias (names/ASR-garble counted unknown) on a name-dense or noisy-audio video | expected floor behavior — the real coverage.json lands higher; note it, don't treat the estimate as the verdict |
+| an exploit pick turns out to be an episode already watched | the same broadcast reposted by a different uploader under a different title (2026-11-16: スナック ラジオ 11.14 by ラジオ +9 = ep 339 already rated via Tokyo Pod) — the ledger dedupes by video id, not by broadcast | before enqueuing a recurring radio show, match its air date / episode number against `rated[]` titles across *all* uploader channels, not just the one in hand |
 | a pick fails Stage 1 (`failed` in the queue) | source gone / region-locked / download error | `set-status <id> dismissed`, report it, carry on with the rest of the batch — don't re-pick mid-batch |
 | a curate subagent reports a failure / didn't stage | gate tool error, ledger lock, GPU down | read its report; retry that one episode with a fresh agent once; if it fails again, leave it `curating` and name it in the final report |
 | a pick fails in `/immerse` later | source gone / region-locked / needs cookies | that's `/immerse`'s failure path, not this one — `set-status <id> dismissed` and move on |

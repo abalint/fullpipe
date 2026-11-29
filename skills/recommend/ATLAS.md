@@ -868,3 +868,146 @@ telling it, a live event narrated as it happens, an insider reading the day's ca
   25-min episodes (NHK Eテレ); YouTube carries fan re-uploads (Benjamin Woodward) and guest
   spin-off talks. near-box: 授業系解説. Dead end: **ひるのいこい** (NHK farm-letters radio) — only
   the theme music and a 62-min upload that gated `silent`.
+
+## Rituals, patter & the airwaves (first mapped 2026-11-16, "audio content" pass)
+
+Audio-native I–IV, current-affairs, community-FM and archival voices were all offered by
+2026-11-14; these are broadcast rituals and spoken crafts outside every rated shape.
+
+- **選挙 開票特番** — election night as broadcast: anchors calling seats as counts come in,
+  field reporters at the camps, winners' 万歳 and losers' statements, analysts on the map.
+  Local and network official live archives (MBS NEWS 参院選2025 98 min 1.2 M views; TBS
+  NEWS DIG 3 h 2.5 M). `開票特番 2025 参院選 ノーカット` · `選挙特番 開票速報 ノーカット` —
+  edu/hybrid. Risk: ReHacQ / 虎ノ門 / ニコニコ / ABEMA 開票SP are 4–8 h panel crosstalk;
+  party 開票センター streams are mostly dead air. First offered 2026-11-16 (yt_GrhDKt0vzSk, est 61 %).
+- **舞台挨拶・完成報告会 ノーカット** — a film's cast on stage after a screening or at the
+  launch: an MC hands the mic down the line, each actor answers, light teasing. シネマトゥデイ
+  【トークノーカット】 and oricon 【ノーカット】 post them, 25–45 min, 25–690k views.
+  `舞台挨拶 ノーカット` · `完成披露 舞台挨拶 フル` — fun. MC-paced turns, not free crosstalk.
+  First offered 2026-11-16 (yt_pVq6DhvZx6M 『国宝』完成報告会, est 78 %).
+- **口上・啖呵売（大道芸の売り声）** — the street vendor's set pitch: ガマの油売り, バナナの叩き売り,
+  包丁売り (堺・直次郎 980k), 寅さん-style 啖呵売. `がまの油売り 口上` · `バナナの叩き売り 口上` ·
+  `啖呵売 寅さん 実演` — fun. Rhythmic, archaic, crowd banter. Risk: most clips are 2–6 min;
+  門司港 名人ゆうじ (8K2aSspXWnc, 20 min) gated `silent`; 円生 がまの油 is the 落語 vein.
+  First offered 2026-11-16 (yt_xYC_zyCjeL0 筑波山 ガマの油, est 72 %, 16 min).
+- **アマチュア無線 交信（QSO 運用）** — a ham operator on air making contacts: call signs,
+  signal reports, formulaic courtesy and short chats with strangers, narrated between calls.
+  `アマチュア無線 QSO ラジオ` · `アマチュア無線 運用 交信` — chill/weird. Risk: low views
+  (1–17k); radio-band audio is noisy; `交信 録音` returns legal warnings and CW. Measured on the first sample: the
+  operator's narration is evenly scripted and may be synthetic (no TTS credit in the description,
+  unconfirmed) — ear-check before offering this channel again; far stations are heavily garbled
+  (6 cards / 49 min, all from the operator mic). First offered 2026-11-16 (yt_eutWqtjWjOI 碧南
+  430MHz 12局, est 72 %).
+- mapped, not offered: **オーディオコメンタリー（キャスト）** — official cast commentaries over an
+  anime episode (遊☆戯☆王ZEXAL 最終話 畠中祐×入野自由, 28 min 50k; ペルソナ4 fan uploads);
+  near-box to 声優ラジオ. Blu-ray 試聴動画 are 4-min samples. **プロ野球ドラフト会議 生解説**
+  (スポナビ 小川・真中 4.8 h 3.1 M; 後夜祭 谷繁×里崎 27 min 1.5 M) — near-box to live sport
+  commentary. **徹子の部屋（徹子の気まぐれTV）** — 黒柳徹子's own channel, 27–30 min, 1.7 M; near-box
+  to 芸能人ラジオ対談. **証人喚問 ノーカット** (籠池 2017, 佐川 2018, 2 h) — the 国会質疑 cluster.
+
+## Verse, the ring & the booth (first mapped 2026-11-18, "audio content" pass)
+
+Every audio-native section above was offered by 2026-11-16; these are spoken crafts around
+verse and pro wrestling that no rating has touched.
+
+- **俳句・短歌の講評（句会ライブ / プレバト）** — a critic reading amateurs' haiku aloud and
+  judging them live: 夏井いつき's 句会ライブ (a hall of hundreds, she picks and roasts on the
+  spot), おウチde俳句 選評, プレバト 査定 compilations (ヒッチ俳句), HTB北海道テレビ 短歌 segments.
+  `句会ライブ 夏井いつき` · `夏井いつき 俳句 添削` · `プレバト 俳句 査定` · `HTB 短歌` — hybrid.
+  One projected voice working a crowd, every line about a word choice. Risk: the archive
+  句会ライブ run 98–200 min; TBS's official プレバト uploads are 30-s Shorts; `俳句 添削 解説`
+  returns AI-haiku and Vtuber streams. First offered 2026-11-18 (yt_sMzu9nWiuJE, est 81 %).
+- **プロレス 試合後コメント・マイク** — the spoken side of pro wrestling: backstage comments after
+  a match, retirement-night remarks, in-ring promos (NJPW WORLD official, デイリースポーツ 格闘).
+  `プロレス バックステージ コメント` · `引退試合後コメント` · `プロレス マイクパフォーマンス` — fun.
+  Raw, emotional, colloquial. Risk: crowd noise and panting cut density (~47 tokens/min on
+  the first sample); マイクパフォーマンス search returns 1–8 min fan clips (ラッシャー木村 総集編).
+  First offered 2026-11-18 (yt_khDQBXwqx3I 天山引退 backstage, est 84 %).
+- **実況アナの語り芸（古舘伊知郎チャンネル）** — the most famous wrestling/F1 announcer talking
+  about the craft and ad-libbing 実況 on demand. `古舘伊知郎 実況` · `プロレス 名実況` — fun.
+  Very fast, word-dense, rhetorical. Risk: 12–15-min uploads; `スポーツ名実況` compilations
+  are 1-min clips. First offered 2026-11-18 (yt_KqebcAzeyWc, est 74 %).
+- near-box, for the exploit lane: **有田哲平のプロレス噺** (a comedian narrating wrestling
+  history to a partner, 1.7 M, est 80 %): the 芸人トーク shape. **永田裕志×棚橋 対談**
+  (31 min, est 78 %): two-person conversation, the podcast shape.
+
+## Civic floor (first mapped 2026-11-22, "podcasts and current events" pass)
+
+Current events where ordinary voices hold the mic — not anchors, not commentators.
+
+- **住民説明会・タウンミーティング** — officials explaining a contested plan (finances, a dump,
+  a solar farm, 都構想) to residents, then the residents' questions and anger, uncut.
+  安芸高田市 財政説明会 (石丸伸二, 61 min, 1.1 M views), 産経 大阪都構想住民説明会 ノーカット (2 h,
+  56k), 福津市 盛土 (3.4 h). `住民説明会 ノーカット` · `住民説明会 質疑 録音` — edu/hybrid.
+  Risk: news cuts (読売テレビ, HTB) are 2–6 min; `住民説明会 ノーカット` also returns NRA 審査会合
+  and corporate 決算説明会. Near the 記者会見 shape (★2 知事会見) — residents, not reporters, ask.
+  First offered 2026-11-22 (yt_mu6NhH3QvyU 安芸高田市 財政説明会, est 70 %).
+- **候補者公開討論会（青年会議所）** — the local JC's moderated mayoral-candidate debate: each
+  candidate answers the same questions on a timer, then rebuttals, 1.5–2 h, 1–12k views (伊東,
+  熊本, 松山, 鳥取, 那覇 2026). `公開討論会 青年会議所 候補者` · `市長選 公開討論会 ノーカット` — edu.
+  Formal but plain policy speech, turn-taking by rule. Risk: ReHac9 versions are 石丸 crosstalk
+  shows; party leadership debates (国民民主 代表選) are the national variant. Not 政見放送 (solo).
+  First offered 2026-11-22 (yt_oYk9Kf0Nepo 伊東市長選 2025, est 69 %).
+- near-box, mapped not offered: **高校放送 ラジオドキュメント（NHK杯）** — 7-min student radio
+  documentaries (国分中央, 藤島高校); too short, re-skin of ラジオドキュメンタリー.
+  **おはよう寺ちゃん（文化放送）** — morning news radio, exploit-shape (Cozy up sibling, 1 h,
+  20–115k views). **社説読み比べ（荻上チキ / プチ鹿島）** — Session sub-segment.
+
+## Talk-podcast angles (first mapped 2026-11-25, "more podcast style like GOLDNRUSH, 80 %+ comp" pass)
+
+Interview/talk podcasts outside the sampled GOLDNRUSH / TBS Podcast / news-radio veins. In this
+pass the hosted-interview podcast was the easiest audio on record (GOLDNRUSH back catalog est
+81–88 %, real coverage tracks the estimate within ~1 pt).
+
+- **10代向け生放送ラジオ（SCHOOL OF LOCK!）** — TOKYO FM's nightly teen show framed as a school:
+  校長・教頭 hosts, a band/idol "先生", teenage listeners phoned in live (逆電) about school,
+  love, club activities. Easy everyday register, many short clean turns. `SCHOOL OF LOCK! 生放送教室`
+  — fun. Official channel posts some full 生放送教室 (焚き火の時間, 146 min); JRNY posts no-cut
+  乃木坂 weeks (some caption-off → gate silent). `SCHOOL OF LOCK 逆電` returns old 15-min clips.
+  First offered 2026-11-25 (yt_HlpH9CtCHM8, est 83 %).
+- **アスリートが回すポッドキャスト（Club 93 Podcast）** — a pro athlete hosts fellow players
+  (富樫勇樹's basketball show: 河村勇輝, 渡邊雄太), 17–30 min chapters, 100–580k views; locker-room
+  stories in plain speech. `アスリート ポッドキャスト 対談` · `Club 93 Podcast` — fun/hybrid.
+  Re-skin note: interview-podcast shape on a new subject — counts only as an angle on a podcast
+  ask, not toward an open-pass novelty quota. 読売 PITCHSIDE (football) is the same shape.
+  First offered 2026-11-25 (yt_G10Gt_w2OT8, est 88 %).
+- mapped, not offered: **ゲームさんぽ** — an expert (urban planner, historian, ラーメン職人) talks
+  through a game while someone plays it; 100–470k views. `ゲームさんぽ` — fun/edu. est 68–73 %
+  (expert vocabulary). Titles show in English via auto-translation; audio is Japanese.
+- Dead ends this pass: Netflix 「ポッドフリックス」 uploads have captions off (gate reads silent);
+  J-WAVE CHANNEL F1 podcast is English; Hapa 英会話 RSS is now mostly English-language episodes.
+
+## Scripted TV, the stage & the drawing desk (first mapped 2026-11-29, autopilot top-up open pass)
+
+The atlas was fully offered again; these are mapped for an hours-driven open pass (15–90 min).
+
+- **時代劇 第1話（東映時代劇YouTube 公式）** — Toei posts whole Showa-era period-drama episodes free:
+  桃太郎侍, 素浪人月影兵庫, 暴れん坊将軍, 地獄の辰捕物控 (46–48 min, 0.3–9 M views). Scripted, stock
+  samurai register, a 殺陣 climax. `東映時代劇 公式 第1話` — fun. Many uploads are 【ENGLISH SUB】
+  versions; prefer the plain [公式] ones. `時代劇 全話 無料公開` returns dubbed Chinese/Korean palace
+  dramas (アジアプレミアム, 華恋ドラマ) — junk. First offered 2026-11-29 (yt_t3WOGxojKuY 桃太郎侍, est 73 %).
+- **特撮 第1話（公式配信）** — tokusatsu hero episodes posted officially (東映特撮YouTube Official,
+  円谷 ULTRAMAN OFFICIAL), 19–29 min. `東映特撮 公式 第1話` — fun. **Mechanism note:** Toei's
+  [公式] uploads (ターボレンジャー, ストロンガー, セイバー) all gate `silent` — captions are off; 円谷's
+  pass. AI-generated "特撮" channels appear in `特撮 第1話 フル` (白河.P) — veto.
+  First offered 2026-11-29 (yt_-OLI-B_R4Zw ウルトラマンテオ 第1話, est 67 %).
+- **漫画家の仕事場探訪** — an editor or comedian visits a manga artist's studio and talks through
+  the desk, tools and process (週刊少年サンデーTV 仕事場探訪, ヤンマガ日常ch ネーム講評 / 仕事場潜入,
+  押切蓮介 対談). 20–40 min. `漫画家 仕事場 作画 対談` · `ネーム講評 編集長` — hybrid. Two clean voices.
+  First offered 2026-11-29 (yt_QZnPrpa-njM 藤田和日郎, est 74 %).
+- **小劇場・舞台 全編無料公開** — whole stage plays posted by the company (亜連 大正浪漫探偵譚 105–130
+  min, タクフェス 148 min, small troupes' 全編公開 55–140 min). `舞台 全編 無料公開 劇団` · `演劇 全編
+  公開 公演映像` — fun. Projected stage voice, venue audio; musical troupes (劇団フルーツバスケット) are
+  song-heavy. 宝塚 official clips are 5 min. First offered 2026-11-29 (yt_SyzxBz6yfI8, est 80 %).
+- **公開授業（小学校の授業 全編）** — a full real classroom lesson filmed for teacher training
+  (大分大学附属小 R6 授業公開, 45–55 min): teacher questions, kids answering. `公開授業 小学校 授業
+  全編` — edu. Risk: kid voices off-mic. `模擬授業 教員採用` is short exam-prep how-to — dead end.
+  First offered 2026-11-29 (yt_gcQL7YsRDEg 算数5年, est 86 %).
+- **歌舞伎 見どころ解説（松竹公式 かぶチャン）** — Shochiku's own pre-show explainers of the current
+  programme, ~20–25 min. `歌舞伎 解説 見どころ` — edu/hybrid. Titles auto-translate to English;
+  audio is Japanese. 文楽 searches return 1–13 min clips — dead end.
+  First offered 2026-11-29 (yt_W_cFFc3yecw, est 73 %).
+- near-box: **バス旅 正解ルート検証（タビリス）** — one person re-plans the TV ローカル路線バス乗り継ぎ
+  routes on a map, 10–30 min; solo explainer shape, so not counted. The full TV episodes appear
+  only as reuploads by unrelated foreign channels — skip those. First offered 2026-11-29
+  (yt_NN-OgLqh6EU, est 71 %).

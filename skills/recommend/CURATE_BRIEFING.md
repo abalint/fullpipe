@@ -197,3 +197,12 @@ any hazard hit or anything the user should know. No file dumps.
   second partial apply (that wipes the first's record).
 - **Leading-dash episode ids (2026-11-03, yt_-LtWqBAw0NU).** YouTube ids can start with `-`; pass them
   after `--` or as `--episode=yt_-…` so the CLI doesn't read a flag.
+- **Invented grammar keys land in grammar_proposed (2026-11-22, yt_oYk9Kf0Nepo).** A record-curation
+  call with a made-up pattern key (`〜させる／〜られる`) is silently stored as a new proposal with no
+  match spec, and there is no reject command. Copy keys verbatim from `grammar_points`; if one slips
+  in, say so in the report so the orchestrator deletes the row.
+- **Kana-spelled real words flagged as nonwords (2026-11-25, yt_HlpH9CtCHM8 / yt_DT0v8iOvC1U).**
+  Auto-subs often write ordinary verbs and mimetics in kana (めだつ, くだく, よだつ, しいん); the
+  names/nonwords pass registered them as `nonword`, which hides 目立つ/砕く etc. from every future
+  episode. Before flagging a kana token as a nonword, check whether it is a dictionary word in kana
+  (`jmdict` lookup) — if so, leave it alone (or repair it to the kanji spelling).

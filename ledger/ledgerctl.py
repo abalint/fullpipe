@@ -817,7 +817,7 @@ MEDIA = ("watch", "read", "listen")
 MEDIUM_OF_MODE = {"on": "watch", "kw": "watch", "off": "watch", "audio": "watch",
                   "prep": "watch", "unknown": "watch",
                   "listen": "listen", "manga": "read", "page": "read", "read": "read"}
-READ_EPISODE_KINDS = ("manga", "page")
+READ_EPISODE_KINDS = ("manga", "page", "news")
 # Marks made outside any medium: a list review (POST /lists/mark), the
 # confirm queue, a bulk import. They show up beside the media in query_media.
 OFF_MEDIUM_CHANNELS = ("list", "confirm", "import")
@@ -1476,6 +1476,43 @@ def remove_non_vocab(conn, key):
     cur = conn.execute("DELETE FROM non_vocab WHERE key = ?", (key,))
     conn.commit()
     return {"key": key, "removed": cur.rowcount}
+
+
+BEHAVIOR_KINDS = ("choice", "removed", "skip")
+
+
+def record_behavior(conn, kind, episode_id, data=None, event_id=None, ts=None):
+    """Append one behaviour event (schema.sql — behavior_events). Idempotent
+    on `event_id` (the phone's outbox replays). Returns {id, duplicate}."""
+    if kind not in BEHAVIOR_KINDS:
+        raise ValueError(f"unknown behaviour kind: {kind}")
+    if not episode_id:
+        raise ValueError("missing episode_id")
+    event_id = event_id or uuid.uuid4().hex
+    if conn.execute("SELECT 1 FROM behavior_events WHERE id = ?", (event_id,)).fetchone():
+        return {"id": event_id, "duplicate": True}
+    conn.execute(
+        "INSERT INTO behavior_events (id, kind, episode_id, ts, data) VALUES (?, ?, ?, ?, ?)",
+        (event_id, kind, episode_id, ts or now_iso(),
+         json.dumps(data or {}, ensure_ascii=False)))
+    conn.commit()
+    return {"id": event_id, "duplicate": False}
+
+
+def episode_snapshot(conn, episode_id):
+    """What an episode was and how far it got, for a `removed` event — read
+    BEFORE the purge unwinds it."""
+    row = conn.execute(
+        "SELECT title, channel, channel_id, genre, format, duration, watched, kind "
+        "FROM episodes WHERE id = ?", (episode_id,)).fetchone()
+    snap = dict(row) if row else {}
+    s = conn.execute(
+        "SELECT COUNT(*) n, COALESCE(SUM(secs), 0) secs, COALESCE(MAX(reached), 0) reached "
+        "FROM view_sessions WHERE episode_id = ? AND source = 'app'", (episode_id,)).fetchone()
+    snap.update(sittings=s["n"], played_secs=round(s["secs"], 1), reached=round(s["reached"], 1))
+    dur = snap.get("duration")
+    snap["played_fraction"] = round(min(1.0, s["reached"] / dur), 3) if dur else None
+    return snap
 
 
 def purge_episode(conn, episode_id):

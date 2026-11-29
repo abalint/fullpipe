@@ -19,7 +19,7 @@ questions answered by policy (below) instead of by the user.
    tools.stock ──► staged < min_hours? ──no──► one line, stop
         │ yes
         ├─► to_curate (prepared/curating) ──► N × Opus subagent: /immerse for ONE episode each (parallel waves)
-        ├─► pipeline < min_hours          ──► 1 × Opus subagent: /recommend, enqueue picks to close the deficit
+        ├─► pipeline < min_hours          ──► 1 × Opus subagent: /recommend end to end — picks land `staged`
         └─► queued + server down          ──► drain Stage 1 locally (server.worker) in the background
 ```
 
@@ -136,9 +136,11 @@ Substitute FULLPIPE, EPISODE_ID, TITLE, EPISODE_DIR per job.
 >   videos; nothing under 8 min unless it's exceptional.
 > - **No questions.** Never call AskUserQuestion. Every pick is taken:
 >   `$PY -m server.jobqueue enqueue "https://www.youtube.com/watch?v=<id>"`
->   then `$PY -m tools.harvest set-status <id> queued`. Run in
->   **enqueue-only mode**: stop after Step 5 — skip Step 6 and Step 7
->   (autopilot's curate lane owns staging).
+>   then `$PY -m tools.harvest set-status <id> queued`. Then **run the
+>   rest of the skill as written — Step 6 and Step 7 included**: wait for
+>   Stage 1 and curate every pick to `staged`. A pick that is only
+>   downloaded is not finished (user rule 2026-11-29: "there is never an
+>   instance where I want only a downloaded video").
 > - Every gate stands: synthetic-TTS voices are dropped, `gate-speech` runs
 >   on the shortlist and only `ja` picks are enqueued, `estimate-coverage`
 >   runs and is shown, `blocked_channel_ids` are vetoed, no videos already in
@@ -151,7 +153,8 @@ Substitute FULLPIPE, EPISODE_ID, TITLE, EPISODE_DIR per job.
 >   `"mode": "open"`, plus a `"ts"` field (ISO-8601 with timezone).
 >
 > Reply with a compact report only: the picks (title · channel · lane ·
-> cluster · duration · est. coverage · URL) and the total hours enqueued.
+> cluster · duration · est. coverage · URL), the total hours enqueued, and
+> the state each pick reached (any not `staged`, and why).
 
 Substitute FULLPIPE, WORK_DIR, PIPELINE_H, MIN_H, DEFICIT_H, PICKS_NEEDED.
 
@@ -176,10 +179,11 @@ Substitute FULLPIPE, WORK_DIR, PIPELINE_H, MIN_H, DEFICIT_H, PICKS_NEEDED.
 - Start a Claude Code session in `$FULLPIPE` and type `/loop 30m /autopilot`.
   A quiet tick is a single `tools.stock` call; an acting tick runs for as
   long as the subagents need (a curate is ~10–20 min per episode, waves in
-  parallel). The recommend lane's picks land in `queued`; the server's
-  worker preps them to `prepared` over the following hour, and the **next**
-  tick curates them — so a top-up normally completes across two or three
-  ticks.
+  parallel). The recommend lane runs `/recommend` end to end (2026-11-29):
+  its picks are prepared and curated to `staged` inside the same tick, so a
+  top-up completes in one tick. (Until then the lane stopped at enqueue and
+  a later tick curated — an artificial split that left a night's picks
+  unwatchable.)
 - The session must be able to run tools without prompting (auto mode, or a
   permission allowlist covering `.venv/bin/python -m …` and file writes
   under `~/immersion`).

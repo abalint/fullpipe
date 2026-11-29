@@ -1,0 +1,86 @@
+#!/bin/zsh
+# nightly.sh — start the night run and exit when it is done.
+#
+# launchd runs this once a night (server/app.fullpipe.nightly.plist). It is
+# a plain program, not a waiting session: it makes sure the sync server is
+# up, starts one headless Claude Code run of the /nightly skill, keeps the
+# Mac awake for exactly as long as that run lasts, and leaves a transcript
+# under ~/immersion/nightly/. If the run dies before publishing anything,
+# it writes the edition's status line itself so the phone shows why.
+#
+#   tools/nightly.sh            run now (what launchd calls)
+#   tools/nightly.sh --dry      print what would run, start nothing
+
+set -u
+REPO="${0:A:h:h}"
+cd "$REPO" || exit 1
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+PY="$REPO/.venv/bin/python"
+DAY=$(TZ=America/Denver date +%F)
+OUT="$HOME/immersion/nightly"
+LOCK="$OUT/.running"
+mkdir -p "$OUT"
+
+# What an unattended run may never do, whatever it decides it needs.
+# (Interactive sessions are not restricted by this — only this launch.)
+DENY=(
+  "Bash(adb *)" "Bash(*/adb *)" "Bash(*pm clear*)" "Bash(*adb uninstall*)"
+  "Bash(git commit*)" "Bash(git push*)" "Bash(git reset*)" "Bash(git checkout*)"
+  "Bash(sudo *)" "Bash(launchctl *)" "Bash(pmset *)"
+  "Bash(rm -rf $HOME/immersion*)" "Bash(rm -rf ~/immersion*)"
+  "Bash(*rm *-r* /Volumes/*)" "Bash(mv /Volumes/library*)"
+)
+CMD=(claude -p "/nightly" --permission-mode auto
+     --disallowedTools "${DENY[@]}"
+     --output-format stream-json --verbose)
+
+if [[ "${1:-}" == "--dry" ]]; then
+  print -r -- "day:  $DAY"
+  print -r -- "log:  $OUT/$DAY.jsonl"
+  print -r -- "run:  caffeinate -i -s ${(q)CMD[@]}"
+  exit 0
+fi
+
+# one run at a time; a lock older than 8 hours is a crashed run
+if [[ -d "$LOCK" ]] && [[ -z $(find "$LOCK" -maxdepth 0 -mmin +480 2>/dev/null) ]]; then
+  print -r -- "$(date +%FT%T) already running — skipped" >> "$OUT/launcher.log"
+  exit 0
+fi
+rm -rf "$LOCK"; mkdir "$LOCK"
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+
+# the sync server (and its worker) must be up for Stage 1 and for the phone
+# (config host "tailscale" means this machine's tailnet address — resolve it
+# the way the server does)
+SERVER=$("$PY" -c "
+import json, sys
+sys.path.insert(0, '.')
+from server.app import resolve_host
+s = json.load(open('config.json')).get('server', {})
+print('http://%s:%s' % (resolve_host(s.get('host', 'tailscale')), s.get('port', 8321)))" 2>/dev/null)
+if ! curl -s -m 5 "$SERVER/health" >/dev/null 2>&1; then
+  nohup "$PY" -m server.app >> "$REPO/server.log" 2>&1 &
+  disown
+  sleep 10
+fi
+
+print -r -- "$(date +%FT%T) start $DAY" >> "$OUT/launcher.log"
+caffeinate -i -s "${CMD[@]}" > "$OUT/$DAY.jsonl" 2> "$OUT/$DAY.err"
+rc=$?
+print -r -- "$(date +%FT%T) end $DAY rc=$rc" >> "$OUT/launcher.log"
+
+# safety net: no edition for today, or one with neither items nor a status
+# line → say so on the phone
+"$PY" - "$DAY" "$rc" <<'PYEOF'
+import sys
+sys.path.insert(0, ".")
+from lib_config import load_config
+from tools import news as N
+day, rc = sys.argv[1], sys.argv[2]
+cfg = load_config()
+e = N.load_edition(cfg, day)
+if not e["items"] and not e.get("status"):
+    N.set_status(cfg, day, f"夜の実行が終わりませんでした（終了コード {rc}）。記録：~/immersion/nightly/{day}.err")
+PYEOF
+exit $rc

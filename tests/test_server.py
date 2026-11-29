@@ -1803,3 +1803,71 @@ class TestVideoStaging(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBehaviourEvents(ServerTestBase):
+    def events(self):
+        conn = lc.open_db(self.cfg["ledger_db"])
+        return [dict(r) for r in conn.execute(
+            "SELECT id, kind, episode_id, data FROM behavior_events ORDER BY ts")]
+
+    def test_choice_is_recorded_once(self):
+        body = {"id": "c1", "kind": "choice", "episode_id": EP, "at": "2026-11-29T10:00:00Z",
+                "surface": "front", "offered": [{"id": EP, "on_phone": True},
+                                                {"id": "yt_other", "on_phone": False}]}
+        r = self.client.post("/events", headers=self.auth, json=body)
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(r.json()["duplicate"])
+        self.assertTrue(self.client.post("/events", headers=self.auth, json=body).json()["duplicate"])
+        ev = self.events()
+        self.assertEqual(len(ev), 1)
+        import json as _json
+        data = _json.loads(ev[0]["data"])
+        self.assertEqual(data["surface"], "front")
+        self.assertEqual([o["id"] for o in data["offered"]], [EP, "yt_other"])
+        self.assertEqual(self.client.post("/events", headers=self.auth,
+                                          json={"kind": "nope", "episode_id": EP}).status_code, 422)
+        self.assertEqual(self.client.post("/events", headers=self.auth,
+                                          json={"kind": "choice"}).status_code, 422)
+
+    def test_skip_event_and_upnext(self):
+        r = self.client.post("/events", headers=self.auth, json={
+            "id": "s1", "kind": "skip", "episode_id": EP, "at": "2026-11-29T10:00:00Z",
+            "fraction": 0.25, "secs": 150, "to": "yt_other"})
+        self.assertEqual(r.status_code, 200)
+        import json as _json
+        ev = [e for e in self.events() if e["kind"] == "skip"]
+        self.assertEqual(_json.loads(ev[0]["data"])["fraction"], 0.25)
+        # up-next: only ready, standalone, unshelved videos — no clips, no box sets
+        conn = q.open_queue(queue_db_path(self.cfg))
+        a, _ = q.enqueue(conn, "https://youtu.be/aaaaaaaaaaa")
+        b, _ = q.enqueue(conn, "https://youtu.be/bbbbbbbbbbb")
+        clip, _ = q.enqueue(conn, "https://youtu.be/ccccccccccc", light=True)
+        busy, _ = q.enqueue(conn, "https://youtu.be/ddddddddddd")
+        for j in (a, b, clip):
+            q.set_state(conn, j["id"], "staged", episode_id=j["id"])
+        up = self.client.get("/upnext", headers=self.auth).json()
+        self.assertEqual(sorted(up["order"]), ["yt_aaaaaaaaaaa", "yt_bbbbbbbbbbb"])
+        self.assertEqual(up["policy"]["name"], "shuffle")
+
+    def test_delete_leaves_a_tombstone_of_what_was_passed_on(self):
+        import json as _json
+        self.stage_episode()
+        conn = q.open_queue(queue_db_path(self.cfg))
+        job, _ = q.enqueue(conn, "https://youtu.be/" + EP[3:])
+        q.set_state(conn, job["id"], "staged", episode_id=EP, title="犬の話")
+        lconn = lc.open_db(self.cfg["ledger_db"])
+        lc.record_exposure(lconn, {"id": EP, "title": "犬の話", "source": "x", "kind": "youtube"}, {})
+        lc.update_episode_meta(lconn, EP, columns={"duration": 600.0})
+        r = self.client.delete(f"/jobs/{EP}", headers=self.auth)
+        self.assertEqual(r.status_code, 200)
+        self.join_purge(EP)
+        ev = [e for e in self.events() if e["kind"] == "removed"]
+        self.assertEqual(len(ev), 1)
+        data = _json.loads(ev[0]["data"])
+        self.assertEqual(data["title"], "犬の話")
+        self.assertEqual(data["state"], "staged")
+        self.assertEqual(data["sittings"], 0)       # deleted without watching
+        self.assertEqual(data["played_fraction"], 0.0)
+        # the episode row is gone; the tombstone is what remembers it
+        self.assertIsNone(lconn.execute("SELECT 1 FROM episodes WHERE id=?", (EP,)).fetchone())

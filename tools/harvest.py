@@ -406,6 +406,150 @@ def _cookie_args():
     return ["--cookies-from-browser", browser] if browser else []
 
 
+# ---- fetch once ------------------------------------------------------------------
+# Every per-video check below (speech gate, coverage estimate, the audition, the
+# synthetic-voice description check) needs the same two things from YouTube:
+# the video's metadata and its `ja-orig` caption track. They used to fetch
+# separately — four ~15 s round-trips per candidate, one at a time — which
+# made a 20-pick selection take half an hour (2026-11-29). Now one yt-dlp call
+# fetches both and parks them under <work_dir>/discover_cache/, and every
+# check reads from there. `harvest probe` does the fetching ahead of time,
+# several videos at once.
+
+_PROBE_KEEP = ("id", "title", "description", "channel", "channel_id", "uploader",
+               "duration", "view_count", "like_count", "upload_date", "language",
+               "channel_follower_count", "categories", "tags", "live_status")
+_cache_root = None
+
+# What synthetic narration is credited as. A hit is a reason to look, not a
+# verdict: a VOICEVOX credit can be one jingle in a human-voiced video.
+TTS_MARKERS = ("VOICEVOX", "VOICEROID", "ボイスロイド", "ゆっくり", "ずんだもん",
+               "四国めたん", "春日部つむぎ", "合成音声", "音声合成", "AI音声",
+               "CoeFont", "音読さん", "A.I.VOICE", "CeVIO", "琴葉", "結月ゆかり",
+               "紲星あかり", "東北きりたん", "VOICEPEAK", "ElevenLabs", "にじボイス")
+
+
+def cache_dir(cfg=None):
+    """<work_dir>/discover_cache — created on first use."""
+    global _cache_root
+    if _cache_root is None or cfg is not None:
+        cfg = cfg or load_config()
+        _cache_root = Path(cfg["work_dir"]).expanduser() / "discover_cache"
+    _cache_root.mkdir(parents=True, exist_ok=True)
+    return _cache_root
+
+
+def fetch_probe(video_id, timeout=150, refresh=False):
+    """One round-trip: the video's metadata and its ja-orig captions, cached.
+    Returns the (trimmed) info dict with `has_ja_orig`, or None when the
+    fetch failed (private / removed / geo / network) — a failure is not
+    cached, so a later call tries again."""
+    d = cache_dir()
+    info_path = d / f"{video_id}.json"
+    if info_path.exists() and not refresh:
+        try:
+            return json.loads(info_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pass
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    # --no-simulate: -j alone would only print the JSON and write nothing.
+    # `-t sleep` throttles to stay under YouTube's rate limiter.
+    cmd = [ytdlp_path(), *ytdlp_extra_args(), *_cookie_args(), "-t", "sleep",
+           "--no-simulate", "-j", "--skip-download", "--write-auto-subs",
+           "--sub-langs", "ja-orig", "--sub-format", "vtt", "--no-warnings",
+           "-o", str(d / "%(id)s.%(ext)s"), url]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True,
+                           timeout=timeout, **_NOWWIN)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    line = next((ln for ln in r.stdout.splitlines() if ln.strip().startswith("{")), None)
+    if not line:
+        return None
+    try:
+        full = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    auto = full.get("automatic_captions") or {}
+    info = {k: full.get(k) for k in _PROBE_KEEP}
+    info["auto_caption_langs"] = sorted(auto)[:40]
+    info["has_ja_orig"] = "ja-orig" in auto
+    info["any_auto_captions"] = bool(auto)
+    info["fetched"] = now_iso()
+    info_path.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+    return info
+
+
+def cached_caption_lines(video_id):
+    """The cached ja-orig track as de-duplicated plain lines, or None."""
+    import re
+    vtts = sorted(cache_dir().glob(f"{video_id}*.vtt"))
+    if not vtts:
+        return None
+    try:
+        raw = vtts[0].read_text(encoding="utf-8")
+    except OSError:
+        return None
+    lines = []
+    for ln in raw.splitlines():
+        if "-->" in ln or not ln.strip() or ln.startswith(("WEBVTT", "Kind:", "Language:")):
+            continue
+        ln = re.sub(r"<[^>]+>", "", ln).strip()   # strip inline timing tags
+        if ln and (not lines or lines[-1] != ln):
+            lines.append(ln)
+    return lines or None
+
+
+def tts_markers(*texts):
+    """Synthetic-voice credit words found in the given texts."""
+    blob = " ".join(t for t in texts if t)
+    low = blob.lower()
+    return [m for m in TTS_MARKERS if m.lower() in low]
+
+
+def probe_many(video_ids, jobs=3, refresh=False, log=None):
+    """Fetch several videos' metadata + captions ahead of the checks, `jobs`
+    at a time. Returns {video_id: bool fetched}."""
+    from concurrent.futures import ThreadPoolExecutor
+    cache_dir()  # resolve on this thread first
+    ids = list(dict.fromkeys(video_ids))
+
+    def one(vid):
+        ok = fetch_probe(vid, refresh=refresh) is not None
+        if log:
+            log(f"{vid} {'ok' if ok else 'FAILED'}")
+        return vid, ok
+
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
+        return dict(ex.map(one, ids))
+
+
+def audition(video_id, head=45, mid=45):
+    """What a judge needs to decide whether a video is worth an hour, from
+    the cache (fetched if missing): the description, any synthetic-voice
+    credit words, and two stretches of what is actually said — the opening
+    and a block from the middle."""
+    info = fetch_probe(video_id)
+    if info is None:
+        return {"video_id": video_id, "verdict": "unavailable"}
+    lines = cached_caption_lines(video_id) or []
+    m = len(lines) // 2
+    return {
+        "video_id": video_id,
+        "title": info.get("title"), "channel": info.get("channel"),
+        "minutes": round((info.get("duration") or 0) / 60),
+        "views": info.get("view_count"), "upload_date": info.get("upload_date"),
+        "subscribers": info.get("channel_follower_count"),
+        "description": (info.get("description") or "")[:1500],
+        "tts_markers": tts_markers(info.get("description"), info.get("title"),
+                                   info.get("channel"), " ".join(info.get("tags") or [])),
+        "caption_lines": len(lines),
+        "opening": " ".join(lines[:head]),
+        "middle": " ".join(lines[max(0, m - mid // 2): m + mid // 2]) if len(lines) > head else "",
+        "verdict": "ok" if lines else "no_caption",
+    }
+
+
 def probe_speech(video_id, timeout=90):
     """Ask yt-dlp what the video's spoken language is — the deterministic speech
     gate under /recommend. A pick is only useful for immersion if it contains
@@ -427,31 +571,15 @@ def probe_speech(video_id, timeout=90):
       silent  — no speech detected at all (music/ambient)       → drop
       unknown — probe failed (private/geo/removed/network)      → don't drop
     """
-    url = f"https://www.youtube.com/watch?v={video_id}"
-    # `-t sleep` throttles to stay under YouTube's rate limiter — gate_speech
-    # calls this once per candidate, so the per-request sleep matters at volume.
-    cmd = [ytdlp_path(), *ytdlp_extra_args(), *_cookie_args(), "-t", "sleep", "-j", "--skip-download",
-           "--no-warnings", url]
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True,
-                           timeout=timeout, **_NOWWIN)
-    except (subprocess.TimeoutExpired, OSError):
+    info = fetch_probe(video_id, timeout=max(timeout, 150))  # cached: shared with the other checks
+    if info is None:
         return {"video_id": video_id, "verdict": "unknown", "language": None}
-    line = next((ln for ln in r.stdout.splitlines() if ln.strip().startswith("{")),
-                None)
-    if not line:
-        return {"video_id": video_id, "verdict": "unknown", "language": None}
-    try:
-        info = json.loads(line)
-    except json.JSONDecodeError:
-        return {"video_id": video_id, "verdict": "unknown", "language": None}
-    auto = info.get("automatic_captions") or {}
     lang = (info.get("language") or "").lower()
-    if lang == "ja" or "ja-orig" in auto:
+    if lang == "ja" or info.get("has_ja_orig"):
         verdict = "ja"
-    elif auto or lang:            # ASR heard speech, just not Japanese
+    elif info.get("any_auto_captions") or lang:   # ASR heard speech, just not Japanese
         verdict = "non_ja"
-    else:                          # no ASR track at all → nothing was said
+    else:                                          # no ASR track at all → nothing was said
         verdict = "silent"
     return {"video_id": video_id, "verdict": verdict, "language": lang or None}
 
@@ -511,34 +639,9 @@ def caption_text(video_id, timeout=120):
     (no punctuation, ASR errors, names un-adjudicated) — good enough for a
     ranking-grade coverage estimate, not the final coverage.json number.
     """
-    import re
-    import tempfile
-    url = f"https://www.youtube.com/watch?v={video_id}"
-    with tempfile.TemporaryDirectory() as td:
-        out = str(Path(td) / "cap.%(ext)s")
-        cmd = [ytdlp_path(), *ytdlp_extra_args(), *_cookie_args(), "-t", "sleep",
-               "--skip-download", "--write-auto-subs", "--sub-langs", "ja-orig",
-               "--sub-format", "vtt", "--no-warnings", "-o", out, url]
-        try:
-            subprocess.run(cmd, capture_output=True, text=True,
-                           timeout=timeout, **_NOWWIN)
-        except (subprocess.TimeoutExpired, OSError):
-            return None
-        vtts = list(Path(td).glob("*.vtt"))
-        if not vtts:
-            return None
-        try:
-            raw = vtts[0].read_text(encoding="utf-8")
-        except OSError:
-            return None
-    lines = []
-    for ln in raw.splitlines():
-        if "-->" in ln or not ln.strip() or ln.startswith(("WEBVTT", "Kind:", "Language:")):
-            continue
-        ln = re.sub(r"<[^>]+>", "", ln).strip()   # strip inline timing tags
-        if ln and (not lines or lines[-1] != ln):
-            lines.append(ln)
-    return lines or None
+    if fetch_probe(video_id, timeout=max(timeout, 150)) is None:   # one shared fetch
+        return None
+    return cached_caption_lines(video_id)
 
 
 def estimate_coverage(conn, cfg, video_ids, recheck=False):
@@ -689,6 +792,18 @@ def main(argv=None):
     p.add_argument("--recheck", action="store_true",
                    help="re-score even if a cached estimate exists")
 
+    p = sub.add_parser("probe", help="fetch metadata + ja-orig captions for the "
+                       "given videos once, several at a time, into the cache "
+                       "every check reads — run it on the shortlist first")
+    p.add_argument("video_id", nargs="+", metavar="VIDEO_ID")
+    p.add_argument("--jobs", type=int, default=3, help="fetches at once (default 3)")
+    p.add_argument("--refresh", action="store_true", help="re-fetch even if cached")
+
+    p = sub.add_parser("audition", help="for each video: description, synthetic-"
+                       "voice credit words, and what is said at the opening and "
+                       "in the middle (from the cache) — the judge's material")
+    p.add_argument("video_id", nargs="+", metavar="VIDEO_ID")
+
     p = sub.add_parser("set-status", help="move a candidate's status")
     p.add_argument("video_id")
     p.add_argument("status", choices=STATUSES)
@@ -698,6 +813,18 @@ def main(argv=None):
 
     if args.verb == "seeds":
         print(json.dumps(gather_seeds(cfg), ensure_ascii=False, indent=2))
+        return
+
+    if args.verb in ("probe", "audition"):
+        cache_dir(cfg)
+        if args.verb == "probe":
+            out = probe_many(args.video_id, jobs=args.jobs, refresh=args.refresh,
+                             log=lambda m: print(m, file=sys.stderr))
+            print(json.dumps({"fetched": sum(out.values()), "failed": [v for v, ok in out.items() if not ok]},
+                             ensure_ascii=False, indent=2))
+        else:
+            probe_many(args.video_id)  # anything missing, a few at a time
+            print(json.dumps([audition(v) for v in args.video_id], ensure_ascii=False, indent=2))
         return
 
     conn = open_discover(discover_db_path(cfg))

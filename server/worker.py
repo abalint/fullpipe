@@ -199,6 +199,12 @@ def process_job(cfg, conn, job, log=print):
         q.set_state(conn, job_id, "tokenizing", episode_id=episode_id, title=title)
         run_coverage(cfg, episode_id)
 
+        if job.get("light"):
+            # a news clip: the light pass is the whole pass — transcript,
+            # word colouring, viewing credit; nothing to curate
+            q.set_state(conn, job_id, "staged", episode_id=episode_id, title=title)
+            log(f"  [{job_id}] staged (light — {episode_id})")
+            return
         q.set_state(conn, job_id, "prepared", episode_id=episode_id, title=title)
         log(f"  [{job_id}] prepared ({episode_id})")
     except Exception as e:
