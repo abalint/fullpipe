@@ -52,6 +52,8 @@ CLI:
     python -m tools.news add ARTICLE.json       stage + add to the edition
     python -m tools.news status DATE "line"     the edition's status row
     python -m tools.news edition [DATE]         print an edition
+    python -m tools.news unproofed [DATE]       items whose readings / word units
+                                                are not proofed yet (tools.units)
     python -m tools.news clips "QUERY" [--date DAY] [--days N]
                                                 broadcaster clips for a story
     python -m tools.news attach NEWS_ID VIDEO   pair a clip with an item
@@ -318,6 +320,9 @@ def add(article, cfg, log=print):
         "blocks": len(blocks),
         "chars": sum(len(t) for _, t in sentences),
         "known_share": cov["stats"]["token_comprehensibility"],
+        # readings and word units proofed (tools.units) — a re-add keeps
+        # the corrections of every sentence whose text did not change
+        "proofed": bool((cov.get("units") or {}).get("proofed")),
         "added_at": now,
     }
     kept = [it for it in edition["items"] if it["id"] != episode_id]
@@ -334,6 +339,33 @@ def add(article, cfg, log=print):
     log(f"staged {episode_id}: {len(blocks)} blocks / {len(sentences)} sentences, "
         f"known share {row['known_share']:.1%}")
     return row
+
+
+def mark_proofed(cfg, episode_id, proofed, now):
+    """tools.units re-ran coverage with corrected readings / word units:
+    refresh the edition row (known share, proofed) and stamp it updated so
+    the phone drops its cached copy."""
+    m = re.match(r"^news_(\d{4})(\d{2})(\d{2})_", episode_id)
+    if not m:
+        return None
+    date = "-".join(m.groups())
+    edition = load_edition(cfg, date)
+    cov_p = episode_dir(cfg, episode_id) / "coverage.json"
+    for it in edition["items"]:
+        if it["id"] == episode_id:
+            it["proofed"] = bool(proofed)
+            it["updated_at"] = now
+            if cov_p.exists():
+                it["known_share"] = read_json(cov_p)["stats"]["token_comprehensibility"]
+            write_json(edition_path(cfg, date), edition)
+            return it
+    return None
+
+
+def unproofed(cfg, date):
+    """Ids of the edition's items whose readings / word units are not
+    proofed — the newsroom's worklist before it sets the status line."""
+    return [it["id"] for it in load_edition(cfg, date)["items"] if not it.get("proofed")]
 
 
 def set_dismissed(cfg, episode_id, dismissed=True):
@@ -522,6 +554,8 @@ def main(argv=None):
     p.add_argument("line")
     p = sub.add_parser("edition")
     p.add_argument("date", nargs="?")
+    p = sub.add_parser("unproofed")
+    p.add_argument("date", nargs="?")
     p = sub.add_parser("clips")
     p.add_argument("query", help="a few keywords from the story, in Japanese")
     p.add_argument("--date", help="the story's day (default: today in Denver)")
@@ -539,6 +573,9 @@ def main(argv=None):
                    else add(article, cfg, log=lambda m: print(m, file=sys.stderr)))
         elif args.cmd == "status":
             out = set_status(cfg, args.date, args.line)
+        elif args.cmd == "unproofed":
+            day = args.date or latest_edition_date(cfg)
+            out = unproofed(cfg, day) if day else []
         elif args.cmd == "clips":
             from zoneinfo import ZoneInfo
             day = args.date or datetime.now(ZoneInfo("America/Denver")).date().isoformat()

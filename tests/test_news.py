@@ -112,6 +112,38 @@ class TestStructure(unittest.TestCase):
 
 
 class TestStaging(ServerTestBase):
+    def test_proofed_readings_reach_the_tokens_and_survive_a_re_add(self):
+        from tools import units as U
+        from engine import lemma as L
+        row = N.add(article(), self.cfg, log=lambda m: None)
+        self.assertFalse(row["proofed"])
+        ep_dir = episode_dir(self.cfg, EP)
+        sents = read_json(ep_dir / "transcript.json")["sentences"]
+        # answer every mark with the draft, and re-read 公園 in the headline
+        text, marks = U.sheet(self.cfg, EP)
+        self.assertIn("公園[こうえん]", text)
+        checks = dict(marks)
+        ti = next(i for i, t in enumerate(L.tokenize(sents[0]["text"])) if t.surface == "公園")
+        checks[f"0.{ti}"] = "ぱーく"
+        st = U.apply(self.cfg, EP, {"episode_id": EP, "checks": checks, "fixes": []},
+                     log=lambda m: None)
+        self.assertTrue(st["proofed"])
+        cov = read_json(ep_dir / "coverage.json")
+        self.assertEqual(cov["sentences"][0]["tokens"][ti]["r"], "ぱーく")
+        self.assertTrue(cov["units"]["proofed"])
+        it = N.load_edition(self.cfg, "2026-11-28")["items"][0]
+        self.assertTrue(it["proofed"] and it["updated_at"])
+        self.assertEqual(N.unproofed(self.cfg, "2026-11-28"), [])
+        # a marked token left unanswered is refused
+        with self.assertRaises(U.UnitsError):
+            U.apply(self.cfg, EP, {"checks": {"0.99": "あ"}, "fixes": []}, log=lambda m: None)
+        # a re-add with one sentence changed keeps the rest, and says so
+        row = N.add(article(summary="犬が公園を走る。"), self.cfg, log=lambda m: None)
+        self.assertFalse(row["proofed"])
+        cov = read_json(ep_dir / "coverage.json")
+        self.assertEqual(cov["sentences"][0]["tokens"][ti]["r"], "ぱーく")
+        self.assertEqual(cov["units"]["sentences"] - cov["units"]["proofed_sentences"], 1)
+
     def test_add_stages_episode_and_edition(self):
         row = N.add(article(), self.cfg, log=lambda m: None)
         self.assertEqual(row["id"], EP)

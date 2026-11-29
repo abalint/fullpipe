@@ -137,7 +137,7 @@ def is_headword(conn, text):
                         (text,)).fetchone() is not None
 
 
-def lookup_many(conn, lemmas, max_entries=DEFAULT_MAX_ENTRIES):
+def lookup_many(conn, lemmas, max_entries=DEFAULT_MAX_ENTRIES, seen=None):
     """{lemma: [entry, …]} common-first; lemmas with no entry are absent.
 
     A lemma that isn't a JMdict headword falls back to its Sudachi
@@ -155,12 +155,25 @@ def lookup_many(conn, lemmas, max_entries=DEFAULT_MAX_ENTRIES):
     over 彼方, primary かなた); among the NON-natural leftovers a grammar POS
     (particle/auxiliary) rescues kanji-keyed function words (乃/之 = の's
     possessive particle) over 野. Stable sort keeps pri order for the rest —
-    so ubiquitous 事 still beats the rare こと command particle."""
-    def _rows(key):
+    so ubiquitous 事 still beats the rare こと command particle.
+
+    seen: {lemma: {(surface, reading), …}} — how the episode's lines read
+    each lemma. A kanji key's entries that agree with a reading on the page
+    lead (市 read し: the city, not いち the market; 後 read ご, its fifth
+    entry by commonness), so the popup's cut holds the word actually met."""
+    from tools.units import reading_fits
+
+    def _rows(key, lemma=None):
         rows = conn.execute(
             "SELECT e.data FROM keys k JOIN entries e ON e.id = k.id"
             " WHERE k.key = ? ORDER BY e.pri DESC, e.id LIMIT ?",
-            (key, max_entries * 3)).fetchall()
+            (key, max_entries * 4)).fetchall()
+        met = (seen or {}).get(lemma if lemma is not None else key)
+        if rows and met and HAS_KANJI.search(key):
+            def unmet(row):
+                rs = json.loads(row[0])["r"]
+                return not any(reading_fits(r, key, sf, rd) for r in rs for sf, rd in met)
+            rows = sorted(rows, key=unmet)
         if rows and not HAS_KANJI.search(key):
             def rank(row):
                 e = json.loads(row[0])

@@ -935,7 +935,14 @@ def create_app(cfg, start_worker=True):
             coverage, curate, live_phrases(ledger_conn(), coverage)).values() for p in ps}
         conn = jmdict.open_db(path)  # per-request: sqlite handles are thread-bound
         try:
-            result = jmdict.lookup_many(conn, lemmas)
+            # how each lemma is read on the page — the entry that matches
+            # the line leads (and makes the cut) over a commoner homograph
+            seen = {}
+            for s_ in coverage["sentences"]:
+                for t in s_["tokens"]:
+                    if t.get("l") and t.get("r"):
+                        seen.setdefault(t["l"], set()).add((t["s"], t["r"]))
+            result = jmdict.lookup_many(conn, lemmas, seen=seen)
             # spans Sudachi splits (帝王切開, そういう, 気を付ける) — keyed by
             # the joined run; the player reconstructs the key on tap
             for key, entries in jmdict.compound_entries(

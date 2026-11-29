@@ -126,7 +126,25 @@ $PY -m tools.manga read-apply  manga_dandadan_v01     # refuses under 95 % read
 2. When all report done, `read-status` → `read` should equal
    `pages_with_text` (re-launch an agent over any stems still missing), then
    `read-apply`. Skim a few pages' JSON against their sheet.
-3. Hand off to `/immerse` Step 1.6 (defs + synopsis; its `lines` are
+3. **Proof the readings and word units** — the same step the newsroom
+   runs on its articles (`UNITS.md` at the project root; `tools.units`
+   works on any text episode). The read fixes what the bubble *says*;
+   this fixes how its words are cut and read (the furigana over a word and
+   the reading in its popup). `$PY -m tools.units status <id>` gives the
+   sentence count; split it into ranges of ~250 sentences and launch one
+   Opus subagent per range, in parallel: "Read the brief in `UNITS.md`
+   (from 'The brief') and proof episode `<id>`, sentences `<from>`–`<to>`:
+   `$PY -m tools.units sheet <id> --from <from> --to <to>`, write the
+   answers file (with the same `from`/`to`) in `<scratchpad>/<id>_<from>/`,
+   and run `$PY -m tools.units apply <id> FILE` until it is accepted."
+   Bubble text is colloquial: tell them contractions and dialect keep the
+   draft's cut unless it is plainly wrong, and a name printed with furigana
+   in the volume is read that way (the `say` field of
+   `ocr/read/<stem>.json` has every name in kana). `apply` merges
+   ranges and is safe to run from several agents at once. Done when
+   `status` shows `"proofed": true`. Corrections are keyed by sentence text, so a
+   later re-read keeps them for every bubble whose text did not change.
+4. Hand off to `/immerse` Step 1.6 (defs + synopsis; its `lines` are
    overrides only now).
 
 ## The voice track — procedure (`/manga voice <episode_id>`)

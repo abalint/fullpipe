@@ -123,6 +123,15 @@ glosses under the curate pass's `lines` (overrides only). The `/immerse`
 manga pass now requires `read-status … applied: true` and does defs +
 synopsis; it keys on sentence idxs, which the read rewrites, so order matters.
 
+**Readings and word units** (2026-11-29, UNITS.md). After `read-apply` the
+volume goes through the shared proof layer the newsroom uses
+(`tools.units sheet | apply | status`): agents correct how each bubble's
+words are cut and read, the corrections live in `<episode>/units.json`
+keyed by bubble text, and coverage applies them — so the furigana and the
+popup reading come from a reader, not from the segmenter's guess. Digit
+numerals and their counters are read by rule for every kind
+(`engine/numbers.py`).
+
 Why keep mokuro at all: the detector's boxes are the geometry the overlay
 needs, and a vision model can't return pixel-accurate boxes. Its draft is
 shown to the agent as a hint, labelled as often wrong.

@@ -84,7 +84,7 @@ def grammar_pass(sentence, toks, index, exposures):
 
 
 def analyze(transcript, known_bundle, freq=None, already_carded=frozenset(),
-            words=None, non_vocab=frozenset(), grammar=None):
+            words=None, non_vocab=frozenset(), grammar=None, tokenize=None):
     """Pure coverage analysis. Returns the coverage.json payload (unrecorded).
 
     known_bundle: dict from ledgerctl.materialize_known (known / learning /
@@ -97,7 +97,10 @@ def analyze(transcript, known_bundle, freq=None, already_carded=frozenset(),
     ledgerctl.grammar_match_rows) — every unit found lands on its sentence
     (`grammar: [{pattern, start, end}]`) and accrues a kind='grammar'
     exposure like a tracked phrase does (GRAMMAR.md).
+    tokenize: text → tokens with the episode's proofed readings and word
+    units applied (tools.units.tokenizer); default the plain segmenter.
     """
+    tokenize = tokenize or L.tokenize
     freq = freq or {}
     grammar_index = G.build_grammar_index(grammar or [])
     ks = L.KnownSet(known_bundle["known"], known_bundle.get("norm_known", ()),
@@ -106,7 +109,7 @@ def analyze(transcript, known_bundle, freq=None, already_carded=frozenset(),
     learning = set(known_bundle.get("learning", ()))
 
     sentences = [(s["start"], s["end"], s["text"]) for s in transcript["sentences"]]
-    result = L.analyze_transcript(sentences, ks, learning, non_vocab)
+    result = L.analyze_transcript(sentences, ks, learning, non_vocab, tokenize)
 
     char_times = WA.sentence_char_times(
         [s["text"] for s in transcript["sentences"]], WA.char_timeline(words),
@@ -119,7 +122,7 @@ def analyze(transcript, known_bundle, freq=None, already_carded=frozenset(),
         times = char_times[d["index"]] if char_times else None
         pos = 0  # cursor over the sentence's content chars
         toks = []
-        all_toks = L.tokenize(d["text"])
+        all_toks = tokenize(d["text"])
         vocab = set(L.vocab_indices(all_toks, non_vocab))
         for ti, t in enumerate(all_toks):
             tok = {
@@ -253,8 +256,15 @@ def run_coverage(cfg, episode_id, record=True, conn=None):
     from tools.repair import load_non_vocab
     non_vocab = load_non_vocab(cfg, episode_id) | lc.get_non_vocab(conn)
 
+    # proofed readings / word units for this episode (tools.units) — any
+    # text kind; None when nothing has been proofed
+    from tools import units
     cov = analyze(transcript, known_bundle, freq, carded, words=words,
-                  non_vocab=non_vocab, grammar=lc.grammar_match_rows(conn))
+                  non_vocab=non_vocab, grammar=lc.grammar_match_rows(conn),
+                  tokenize=units.tokenizer(episode_dir(cfg, episode_id)))
+    proof = units.status_of(episode_dir(cfg, episode_id), transcript)
+    if proof["proofed_sentences"]:
+        cov["units"] = proof
     cov["known_sources"] = known_bundle["sources"]
 
     if record:

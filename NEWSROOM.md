@@ -65,6 +65,16 @@ units. (The word-unit parser is being rebuilt separately by the user; the
 newsroom stores raw text and computes units at prepare time so a new parser
 can be swapped in without rewriting content.)
 
+**Readings and word units are proofed, not trusted** (2026-11-29, UNITS.md).
+The furigana over a word and the reading in its popup must be right, and no
+parser gets a news page's homographs, names and counters right on its own.
+So every published item gets a proof pass by an agent (`tools.units`, the
+layer manga volumes use too): corrections are stored beside the article as
+patches over the parser's draft, keyed by sentence text, and the edition
+row says whether the item is `proofed`. A new parser changes the draft the
+patches sit on; the ones that still fit keep working, the rest fall back to
+unproofed and are redone.
+
 ## Obligations
 
 1. **Coverage.** The local / issues / AI / science desks are not

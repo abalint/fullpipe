@@ -16,6 +16,7 @@ how to say it, whether it is true to its sources — is yours.**
          └─► write in Japanese ⇄ tools.news check   (known-word share)
                └─► verify against sources (a second agent)
                      └─► tools.news add ─► edition ─► phone News tab
+                           └─► proof readings + word units (tools.units)
 ```
 
 ## Conventions
@@ -175,6 +176,30 @@ $PY -m tools.news status "$DAY" "…"         # last
 `rank` orders the edition (urgent items are always first): local and
 issues lead, then AI and science, then the zeitgeist desks, pop culture,
 communities. Give each article a stable `key` (lowercase, hyphens).
+
+## Step 6.5 — proof the readings and word units
+
+The furigana over each word, the word a tap opens and the reading in the
+popup come from an automatic draft that is wrong often enough to matter
+(今日 read こんにち, 市 glossed as a market, a name read kanji by kanji).
+**Every published item is proofed** — created and native alike; native
+text is never changed, only how it is cut and read.
+
+```sh
+$PY -m tools.news unproofed "$DAY"                     # the worklist (item ids)
+$PY -m tools.units sheet news_<id> --out SHEET.txt     # the draft, marks to answer
+$PY -m tools.units apply news_<id> ANSWERS.json        # refuses until every mark is answered
+```
+
+Proofing agents work in parallel after publishing, each given a share of
+the ids (about 6,000 characters of text per agent), its own scratch
+subdirectory and the brief: **the second half of `UNITS.md` at the project
+root** ("The brief"). Each runs `sheet`, reads every line, writes the
+answers file and runs `apply` itself until it prints `N/N sentences
+proofed`. Re-adding an article keeps the corrections of every sentence
+whose text did not change, so a late edit needs only the changed
+sentences proofed again. When the agents report, `unproofed` must print
+`[]`; anything left goes in the status line (`読み未確認：2本`).
 
 ## Step 7 — related video
 

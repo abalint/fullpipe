@@ -83,6 +83,10 @@ For each writer, in the order they finish:
 3. Launch its checker with `skills/newsroom/CHECKER_BRIEF.md`.
 4. When the checker reports: publish everything it passed
    (`$PY -m tools.news add`), leave out anything marked DO NOT PUBLISH.
+5. **Proof the readings and word units** of what was just published
+   (newsroom Step 6.5): launch proofing agents over that writer's item ids
+   with the brief in `UNITS.md`. Not optional — an unproofed item shows
+   wrong furigana on the phone.
 
 ## Step 3 — clips
 
@@ -91,6 +95,9 @@ Newsroom Step 7, for tonight's published `japan`, `world`, `buzz-jp` and
 
 ## Step 4 — close
 
+0. `$PY -m tools.news unproofed "$DAY"` must print `[]`. Re-launch a
+   proofing agent over anything left; if it still cannot be finished, say
+   so in the status line (`読み未確認：2本`).
 1. Status line (newsroom Step 6): Japanese, short, honest — item count by
    desk, what failed, what is waiting (videos still in the pipeline, clips
    queued, GPU down).

@@ -18,6 +18,8 @@ import re
 import threading
 from collections import namedtuple
 
+from engine import numbers
+
 # SudachiPy top-level POS categories (part_of_speech()[0]). Current
 # sudachidict_core DOES emit 形状詞 for na-adjective stems (綺麗/静か/頑丈) —
 # the sentence-mining skill's claim that they surface as 名詞 is stale, and
@@ -104,7 +106,7 @@ def tokenize(text):
                 p[0],
                 p[1],
             ))
-    return out
+    return numbers.fix(out)
 
 
 def strip_html(s):
@@ -368,7 +370,8 @@ def phrase_span(tokens, canonical, surface=None):
     return None
 
 
-def analyze_sentence(text, known_set, learning=frozenset(), non_vocab=frozenset()):
+def analyze_sentence(text, known_set, learning=frozenset(), non_vocab=frozenset(),
+                     tokenize=None):
     """Classify one sentence against the materialized known set.
 
     Args:
@@ -377,6 +380,8 @@ def analyze_sentence(text, known_set, learning=frozenset(), non_vocab=frozenset(
         learning: set of lemmas currently in 'learning' (counts as not-known
                   for i+1, but flags the sentence as reinforcement)
         non_vocab: lemmas/surfaces adjudicated non-vocabulary (repair.json)
+        tokenize: text → tokens, when the episode carries proofed word
+                  units (tools.units); default the plain segmenter
 
     Returns dict with tokens, unknown lists, known_ratio, and the four-way
     classification DESIGN.md's coverage analysis uses:
@@ -392,7 +397,7 @@ def analyze_sentence(text, known_set, learning=frozenset(), non_vocab=frozenset(
     known_ratio) keep their word-level meaning; unknown_lemmas / unknown_count
     are unit-level (phrase keys included).
     """
-    all_tokens = tokenize(text)
+    all_tokens = (tokenize or globals()["tokenize"])(text)
     content_idx = vocab_indices(all_tokens, non_vocab)
     tokens = [all_tokens[i] for i in content_idx]
     unknown = [t for t in tokens if t not in known_set]
@@ -437,7 +442,7 @@ def analyze_sentence(text, known_set, learning=frozenset(), non_vocab=frozenset(
 
 
 def analyze_transcript(sentences, known_set, learning=frozenset(),
-                       non_vocab=frozenset()):
+                       non_vocab=frozenset(), tokenize=None):
     """Analyze all sentences of an episode for coverage.
 
     Args:
@@ -474,7 +479,7 @@ def analyze_transcript(sentences, known_set, learning=frozenset(),
             ctx["occ_near"] = ctx.get("occ_near", 0) + 1
 
     for idx, (start, end, text) in enumerate(sentences):
-        d = analyze_sentence(text, known_set, learning, non_vocab)
+        d = analyze_sentence(text, known_set, learning, non_vocab, tokenize)
         d["index"] = idx
         d["start"] = start
         d["end"] = end
