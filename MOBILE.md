@@ -404,6 +404,19 @@ if best-in-class furigana/tap typography is worth a separate codebase.
   phone through the news view (the newsroom reads threads with `tools/pages.py` and carries
   real posts as reactions). `POST /jobs` refuses a thread URL; the Read tab is manga only.
   Mentions of page jobs / the Pages tab elsewhere in this document are history.
+- **Home-screen widget (2026-11-30).** `FullpipeWidget` — a ▶ that plays / pauses the Listen queue
+  with the app closed (`PassiveAudioService` `ACTION_WIDGET_PLAY`, started from the widget's
+  snapshot playlist), the day's unread headlines turning over every 8 s (a `ViewFlipper` inside
+  the launcher — no wake-ups; each refresh starts one headline further on), and buttons into the
+  clips feed, the next ready video and the front page. Everything it shows lives in the webview's
+  localStorage, so the page hands it a snapshot (`src/widget.ts` → `WidgetPlugin.update`) on start,
+  on every view change and on leaving the app; the widget also pulls `/frontpage` itself (≤ every
+  20 min, quiet offline) so the headlines are today's before the app is opened. Taps come back as
+  routes (`#/clips`, `#/player/<id>`, `#/front/~/<news id>` = open that article). One widget, a
+  layout per size (`RemoteViews(Map<SizeF, …>)`, 16 sizes): a one-row button bar, a stacked layout
+  for the cover screen, and a side-by-side one (videos left, headlines right) from 520 dp wide for
+  the inner screen — the launcher picks on fold / unfold. Colours follow the wallpaper (Android 12+).
+  `onAppWidgetOptionsChanged` logs the sizes the launcher reports (`adb logcat -s FullpipeWidget`).
 - **Back button (2026-11-29).** Capacitor leaves the Android back button to the (absent) App
   plugin, so it used to finish the activity from any view. `MainActivity` now handles it: the
   page gets first refusal (`window.fpBack` in `main.ts` — an open menu, fullscreen), then the
