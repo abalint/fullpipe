@@ -144,14 +144,17 @@ class LedgerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             lc.seed_grammar_points(self.conn, [{"pattern": "x", "match": [[{"ctx": True}]]}])
 
-    def test_stage1_grammar_exposure_rides_the_confirm_flow(self):
+    def test_stage1_grammar_exposure_counts_but_is_never_think_you_know(self):
         for i in range(2):
             self._expose(f"g{i}")
         lc.promote(self.conn)
         row = self.conn.execute(
             "SELECT status, confirm_candidate, exposure_count FROM grammar_points "
             "WHERE pattern = '〜てしまう'").fetchone()
-        self.assertEqual(tuple(row), ("learning", 1, 2))  # N4 θ = (2, 2)
+        # N4 θ = (2, 2) is cleared: the pattern is learning and its exposures
+        # are counted, but grammar is never flagged think-you-know
+        # (2026-10-03 — promote withholds blue for grammar)
+        self.assertEqual(tuple(row), ("learning", 0, 2))
         # never a lemmas row for a grammar key
         self.assertIsNone(self.conn.execute(
             "SELECT 1 FROM lemmas WHERE lemma = '〜てしまう'").fetchone())
