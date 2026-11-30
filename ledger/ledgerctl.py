@@ -799,7 +799,7 @@ ACTIVE_VIEW_KINDS = ("watch", "read")
 # Where a session came from: recorded by the app's player/service, typed in
 # by hand on the Progress tab (listening done outside the app), or imported
 # from the pre-app spreadsheet (tools/import_tracker_pdf.py).
-VIEW_SOURCES = ("app", "manual", "import")
+VIEW_SOURCES = ("app", "manual", "import", "clip")  # clip = the Clips feed (tools.clips)
 # Subtitle state of a player sitting, seconds each (view_sessions.modes):
 # on = full subs · kw = keyword lines only · off = subs hidden · audio = the
 # 🎧 handoff (screen off, native service). Listen-tab time is its own kind.
@@ -1179,6 +1179,24 @@ def load_coverage(conn):
         else:
             # an old app's sitting: its seconds split as "unknown" state
             c["modes"]["unknown"] = c["modes"].get("unknown", 0.0) + float(r["secs"])
+    # Clips-feed plays (source 'clip', tools.clips): a clip is a stretch of
+    # the episode played again, so its lines were heard again. Only added to
+    # an episode that already has sittings — an episode credited from its
+    # finished flag alone must not become "credited from these 30 seconds".
+    # Being source 'clip' keeps them out of episode_plays (a clip never
+    # finishes an episode) and out of the engagement model.
+    for r in conn.execute(
+            "SELECT episode_id, secs, played FROM view_sessions "
+            "WHERE source = 'clip' AND played IS NOT NULL"):
+        c = out.get(r["episode_id"])
+        if c is None:
+            continue
+        try:
+            played = json.loads(r["played"])
+        except ValueError:
+            continue
+        c["ranges"].extend((float(a), float(b)) for a, b in played)
+        c["modes"]["on"] = c["modes"].get("on", 0.0) + float(r["secs"])
     for ep, c in out.items():
         dur = durations.get(ep)
         covered = sum(b - a for a, b in c["ranges"])
@@ -1478,7 +1496,7 @@ def remove_non_vocab(conn, key):
     return {"key": key, "removed": cur.rowcount}
 
 
-BEHAVIOR_KINDS = ("choice", "removed", "skip")
+BEHAVIOR_KINDS = ("choice", "removed", "skip", "clip")
 
 
 def record_behavior(conn, kind, episode_id, data=None, event_id=None, ts=None):

@@ -186,6 +186,11 @@ def create_app(cfg, start_worker=True):
             # and the phone gives up at 6 s and reports the server offline.
             threading.Thread(target=app.state.warm_job_cache,
                              name="warm-job-cache", daemon=True).start()
+            # the Clips feed's cutter (tools.clips): cut what can be cut now,
+            # then again every 15 min or when a watch sitting lands
+            if cfg.get("clips", {}).get("enabled", True):
+                threading.Thread(target=app.state.clip_loop,
+                                 name="clip-sweep", daemon=True).start()
         yield
         if worker:
             worker.stop()
@@ -1315,6 +1320,9 @@ def create_app(cfg, start_worker=True):
         # phone's lists / backlog / series progress read the truth. That flag
         # is display only — exposure credit comes from `played` above.
         # `POST /watched` is now the mint-cards / passive step.
+        if (not result.get("duplicate") and body.get("kind") == "watch"
+                and (body.get("source") or "app") == "app"):
+            clip_wake.set()  # newly heard lines: their clips can be cut / served
         if not result.get("duplicate") and body.get("kind") in lc.ACTIVE_VIEW_KINDS:
             lc.activate_played_episodes(conn)
             ep = body.get("episode_id")
@@ -1353,11 +1361,18 @@ def create_app(cfg, start_worker=True):
         raw material for learning what the user reaches for."""
         kind = (body.get("kind") or "").strip()
         ep = (body.get("episode_id") or "").strip()
-        if kind not in ("choice", "skip"):
+        if kind not in ("choice", "skip", "clip"):
             raise HTTPException(422, f"unknown event kind: {kind!r}")
         if not ep:
             raise HTTPException(422, "missing episode_id")
-        if kind == "skip":
+        if kind == "clip":
+            # the Clips feed: one clip left the screen — {clip, secs on it,
+            # loops completed, dur, opened: the meaning was revealed}
+            if not body.get("clip"):
+                raise HTTPException(422, "missing clip")
+            data = {k: body.get(k) for k in ("clip", "secs", "loops", "dur")}
+            data["opened"] = bool(body.get("opened"))
+        elif kind == "skip":
             # the player's skip button: {fraction, secs, to, series}
             data = {k: body.get(k) for k in ("fraction", "secs", "to")}
             data["series"] = bool(body.get("series"))
@@ -1386,6 +1401,133 @@ def create_app(cfg, start_worker=True):
                  and j["kind"] == "episode" and not j.get("light")
                  and not j.get("series") and not j.get("passive")]
         return engage.upnext(ledger_conn(), ready)
+
+    # --- clips (the phone's swipe feed — tools.clips) -------------------------------
+
+    clip_wake = threading.Event()
+    clip_lock = threading.Lock()  # one sweep at a time
+
+    def _with_conns(fn):
+        """Run `fn` outside a request with the request helpers' connection
+        tracking, closing whatever it opened."""
+        conns = []
+        tok = _request_conns.set(conns)
+        try:
+            return fn()
+        finally:
+            _request_conns.reset(tok)
+            for conn in conns:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+    def _clip_sweep():
+        """Cut every clip that can be cut now (tools.clips — what is cut, and
+        when). Returns the number cut; 0 at once when a sweep is running."""
+        from tools import clips as clips_tool
+        if not clip_lock.acquire(blocking=False):
+            return 0
+        try:
+            def plan():
+                lconn = ledger_conn()
+                coverage = lc.load_coverage(lconn)
+                watched = {r["id"] for r in lconn.execute(
+                    "SELECT id FROM episodes WHERE watched = 1")}
+                jobs = [j for j in q.list_jobs(queue_conn())
+                        if j.get("episode_id") and j["kind"] == "episode"
+                        and not j.get("light")
+                        and j["state"] in ("staged", "reconciled", "pushing", "watched")]
+                return coverage, watched, jobs
+            coverage, watched, jobs = _with_conns(plan)
+            # warm the feed's ledger snapshot first: the first GET /clips
+            # after a restart must not pay for it inside the phone's deadline
+            _with_conns(lambda: clips_tool.ledger_snapshot(cfg, ledger_conn(), fresh=True))
+            cut = 0
+            for job in jobs:
+                ep = job["episode_id"]
+                only = None
+                if job.get("series"):
+                    # the video stays on the media server: cut what was heard
+                    if ep not in coverage and ep not in watched:
+                        continue
+                    only = lambda t, ep=ep: clips_tool.heard(coverage, watched, ep, t)
+                if not clips_tool.load_picks(cfg, ep):
+                    continue
+                video = video_file(cfg, ep)
+                if video is None:
+                    continue
+                meta = {"title": job.get("title"), "series": job.get("series"),
+                        "series_title": job.get("series_title"), "ep_no": job.get("ep_no")}
+                try:
+                    cut += _with_conns(lambda: clips_tool.cut_episode(
+                        cfg, ep, video, get_transcript, get_definitions, meta,
+                        only_heard=only,
+                        log=lambda m: print(m, file=sys.stderr)))
+                except HTTPException:
+                    continue  # artifacts evicted / being restored — a later sweep
+                except Exception as e:
+                    print(f"clip sweep {ep} failed: {str(e)[:200]}", file=sys.stderr)
+            # …then lines for the ★ / should-know words (tools.clips —
+            # plan_targets): heard occurrences in episodes we can still read
+            by_ep = {j["episode_id"]: j for j in jobs}
+            videos = {}
+
+            def has_video(ep):
+                if ep not in videos:
+                    videos[ep] = video_file(cfg, ep) if ep in by_ep else None
+                return videos[ep] is not None
+            plan = _with_conns(lambda: clips_tool.plan_targets(
+                cfg, ledger_conn(), coverage, watched, has_video))
+            for ep, items in plan.items():
+                job = by_ep[ep]
+                meta = {"title": job.get("title"), "series": job.get("series"),
+                        "series_title": job.get("series_title"), "ep_no": job.get("ep_no")}
+                try:
+                    cut += _with_conns(lambda: clips_tool.cut_targets(
+                        cfg, ep, items, videos[ep], get_transcript, get_definitions,
+                        meta, log=lambda m: print(m, file=sys.stderr)))
+                except HTTPException:
+                    continue
+                except Exception as e:
+                    print(f"clip sweep (listed words) {ep} failed: {str(e)[:200]}",
+                          file=sys.stderr)
+            return cut
+        finally:
+            clip_lock.release()
+
+    def _clip_loop():
+        while True:
+            try:
+                _clip_sweep()
+            except Exception as e:  # never let the cutter die for good
+                print(f"clip sweep failed: {str(e)[:200]}", file=sys.stderr)
+            clip_wake.wait(900)
+            clip_wake.clear()
+
+    app.state.clip_sweep = _clip_sweep
+    app.state.clip_loop = _clip_loop
+
+    @app.get("/clips", dependencies=[Depends(auth)])
+    def get_clips(limit: int = 30):
+        """The Clips feed (tools.clips.feed): the next clips to swipe through
+        — ~30 s cuts around curated i+1 picks whose line has already been
+        heard and whose word is still not known; never-shown first.
+        `{clips: [{id, episode_id, title, secs, start, pick, sentences,
+        grammar_points, defs}], pool, lists}`. Each clip's video is
+        GET /clips/<episode_id>/<sentence_idx>.mp4."""
+        from tools import clips as clips_tool
+        return clips_tool.feed(cfg, ledger_conn(), limit=max(1, min(limit, 100)))
+
+    @app.get("/clips/{episode_id}/{name}")
+    def get_clip_video(episode_id: str, name: str, request: Request, t: str | None = None):
+        media_auth(request, t)
+        from tools import clips as clips_tool
+        root = clips_tool.clips_root(cfg).resolve()
+        path = (root / episode_id / name).resolve()
+        if path.suffix != ".mp4" or not path.is_relative_to(root) or not path.is_file():
+            raise HTTPException(404, f"no such clip: {episode_id}/{name}")
+        return FileResponse(path, media_type="video/mp4")
 
     @app.post("/journal", dependencies=[Depends(auth)])
     def post_journal(body: dict):

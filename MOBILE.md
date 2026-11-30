@@ -369,6 +369,29 @@ if best-in-class furigana/tap typography is worth a separate codebase.
   glosses / focal points still ride the prep doc into the player's tap popup; the rest of the
   old page (stats, key-vocab table, i+1 sentences, reinforcement) is gone. There is no
   "mark watched" button: watched follows from play time (`POST /viewtime`).
+- **Clips tab (2026-11-29).** A vertical swipe feed (`views/clips.ts`, server `tools/clips.py`):
+  each card is ~30 s of video already watched, cut around a line worth hearing again, looping
+  under the player's own subtitle overlay (same roll-up lines, colours, size / height prefs;
+  every word tappable, marks sync as in the player; the curated English sits behind a
+  "meaning" button). A scrolling list of the clip's lines under the video was tried first and
+  rejected the same day as distracting. Clips are fetched whole and played from memory — the
+  webview will not load a <video> straight from the server. Three sources of lines: the curate pass's picks, and — for every ★ want-to-learn
+  and should-know word — up to two heard lines the word occurs on (the ledger's exposure rows
+  say where; easiest line first). **Only heard lines are ever shown** (played ranges, or the
+  finished flag for old episodes), so nothing is spoiled. **Rotation:** while a clip's word is
+  not known it stays in rotation, never-shown first, then least shown; once the word is known
+  the clip fades out on widening gaps (1 · 3 · 7 · 16 · 35 · 75 days after the word turned
+  known / the last showing), then retires. No grading — nothing is tested — so it is an
+  expanding-interval schedule, not FSRS's memory model; a ✗ puts the word back in rotation.
+  **Cutting:** a server thread sweeps at start, every 15 min and after each watch sitting —
+  standalone videos get every pick cut as soon as they are curated (the video is deleted after
+  the watch), series lines are cut once heard (the video stays on t7). Clips live in
+  `<work_dir>/clips/<episode>/<sentence_idx>.{mp4,json}`, self-contained and outside the
+  episode dir, so they outlive the episode's deletion. **Recorded:** a `clip` behaviour event
+  per showing (seconds held, loops, meaning opened) and one sitting with `source: "clip"` —
+  watch time and lines heard again (first pass only), excluded from finished-episode maths and
+  the engagement model. `GET /clips`, `GET /clips/{episode}/{idx}.mp4`. Streaming only: the
+  feed needs the server reachable.
 - **Journal tab (2026-10-10).** A list of free-text entries, newest first, each a collapsible
   row (date · first line); the top row is the new entry — same closed look, an empty box when
   open. Text autosaves as you type (phone-local at once, `POST /journal` through the outbox);
