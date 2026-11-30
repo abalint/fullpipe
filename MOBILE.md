@@ -364,7 +364,17 @@ opens iff it is the current one). When an
 episode ends the player shows an **up next** card and — if the next episode is
 downloaded and Settings → Playback → Autoplay is on — rolls into it after an
 8 s countdown, and the video it lands on starts by itself. Watched follows
-from play time (`POST /viewtime`), no tap. The roll-on follows what is being
+from play time (`POST /viewtime`), no tap. **📺 Broadcast** (2026-11-30,
+mobile `broadcast.ts`): the 📺 ▶ button on the Series header turns the box
+sets on the phone into a TV channel — the roll-on (end card, ⏩, the audio
+service's playlist) takes turns between shows instead of staying in one: an
+episode of a series, then the next series' next unwatched episode, round and
+round in the list's title order, each show in its own playlist order. Only
+downloaded episodes air; a show sits out at its first episode that is not on
+the phone, or once finished. The rotation resumes after the show that aired
+last (`fp.broadcast.last`). The mode (`fp.broadcast.on`) lasts while the
+player rolls on by itself and ends when an episode is picked from a list —
+a row or a series' own ▶ EPnn plays that one series as before. The roll-on follows what is being
 done (2026-11-30, `upnext.ts`): while **watching** it never lands on audio
 content — a `format` of podcast / radio / audio-drama / audio-only, or
 anything last followed in the player's 🎧 audio mode (`fp.audio.heard`;
