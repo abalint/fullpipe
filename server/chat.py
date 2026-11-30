@@ -11,6 +11,10 @@ show it as tappable, measured text.
     it is not handed one message at a time with the history pasted in. A
     session that cannot be resumed (its file is gone) is replaced by a fresh
     one that is told the conversation so far.
+  - A conversation opened from something in the app (the 💬 on a video, a
+    manga volume, a news item, a clip) carries `about`; its session's first
+    turn opens with a note holding that thing's title, synopsis, text and
+    where the user is in it (tools.chat about_context).
   - Messages sent while the agent is still writing are not lost and not
     answered one by one: when a turn lands, everything that arrived
     meanwhile goes to the agent as the next turn, together.
@@ -63,6 +67,10 @@ anyone would say it), the fix is the whole message the way a native would write 
 correct Japanese just to make it different.
 - When several messages arrive together (separated by blank lines), treat them as one turn: one fix covering all of \
 them, one reply.
+
+A conversation can open with a note from the app, in (parentheses), saying the user opened it from something \
+they are watching or reading there — a video, a manga volume, a news article — with its text. That note is \
+context, not a message to answer or correct: the fix only ever covers what the user themselves wrote.
 
 If you have web tools, use them when the answer depends on current facts, and still answer in Japanese in the same shape.
 """
@@ -134,8 +142,13 @@ def run_agent(cfg, conv, text):
     session. Falls back to a fresh session that is told the conversation so
     far when the session cannot be continued."""
     sid = conv["session_id"]
+    started = bool(conv.get("session_started"))
+    # a conversation opened from a video / manga / article: the session's
+    # first turn opens with what the app has on it (tools.chat about_context)
+    topic = C.about_context(cfg, conv.get("about"))
+    topic = topic + "\n\n" if topic else ""
     try:
-        raw = _run(cfg, sid, bool(conv.get("session_started")), text)
+        raw = _run(cfg, sid, started, text if started else topic + text)
     except AgentError as first:
         if str(first).startswith(("the claude CLI", "the agent took")):
             raise
@@ -145,7 +158,7 @@ def run_agent(cfg, conv, text):
         recap = (f"(This conversation was already under way. So far:\n{history}\n\n"
                  f"Carry on from there; the user's next message follows.)\n\n" if history else "")
         try:
-            raw = _run(cfg, sid, False, recap + text)
+            raw = _run(cfg, sid, False, topic + recap + text)
         except AgentError:
             raise first
     C.set_session(cfg, conv["id"], sid, True)

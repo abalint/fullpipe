@@ -15,6 +15,10 @@ A conversation is one file, <work_dir>/chat/<id>.json:
       "session_id": "<uuid>",       # the agent's Claude Code session
       "session_started": true,      # false until its first turn has landed
       "title": "…",                 # the first message's first line
+      "about": {"episode_id": "…", "kind": "video" | "manga" | "news" | "page",
+                "title": "…", "at": 754.2},   # what the conversation was opened
+                                    # from (a 💬 on a video, a manga volume, a
+                                    # news item…) — absent on a plain chat
       "created_at": "…", "updated_at": "…",
       "rev": 7,                     # bumped on every change — the phone polls it
       "page_secs": 30.0, "block_count": 4,
@@ -123,7 +127,7 @@ def pending(conv):
 
 def summaries(cfg):
     """Every conversation, newest first: [{id, title, updated_at, created_at,
-    messages, busy}]."""
+    messages, busy, about}] — `about` the title of what it was opened from."""
     out = []
     root = chat_root(cfg)
     with _lock:
@@ -134,7 +138,8 @@ def summaries(cfg):
                 continue
             out.append({"id": c["id"], "title": c.get("title") or "",
                         "created_at": c.get("created_at"), "updated_at": c.get("updated_at"),
-                        "messages": len(c.get("messages") or []), "busy": bool(pending(c))})
+                        "messages": len(c.get("messages") or []), "busy": bool(pending(c)),
+                        "about": (c.get("about") or {}).get("title")})
     out.sort(key=lambda c: c["updated_at"] or "", reverse=True)
     return out
 
@@ -144,10 +149,12 @@ def _title(text):
     return line if len(line) <= 40 else line[:39] + "…"
 
 
-def add_user_message(cfg, cid, mid, text, at=None):
+def add_user_message(cfg, cid, mid, text, at=None, about=None):
     """Append one message the user sent (creating the conversation on its
     first). Idempotent on the phone-minted message id; re-sending a message
-    whose turn failed puts it back in line. Returns (conversation, changed)."""
+    whose turn failed puts it back in line. `about` — what the conversation
+    was opened from — is taken on the first message only. Returns
+    (conversation, changed)."""
     text = text.strip() if isinstance(text, str) else ""
     if not text:
         raise ChatError("empty message")
@@ -163,6 +170,9 @@ def add_user_message(cfg, cid, mid, text, at=None):
                     "session_id": str(uuid.uuid4()), "session_started": False,
                     "title": _title(text), "created_at": now, "updated_at": now,
                     "rev": 0, "page_secs": BLOCK_SECS, "block_count": 0, "messages": []}
+            topic = resolve_about(cfg, about)
+            if topic:
+                conv["about"] = topic
         prior = next((m for m in conv["messages"] if m["id"] == mid), None)
         if prior is not None:
             if prior["role"] != "user" or prior.get("state") != "failed":
@@ -199,6 +209,182 @@ def set_session(cfg, cid, session_id, started):
         conv["session_id"] = session_id
         conv["session_started"] = bool(started)
         return _save(cfg, conv)
+
+
+# --- what the conversation is about ------------------------------------------------
+#
+# A 💬 on a video, a manga volume, a news item or a clip opens a conversation
+# *about* it: the phone sends {episode_id, at?, title?} with the first message,
+# the conversation keeps it, and the agent's first turn opens with a note
+# holding what the app has on it — title, synopsis, the text itself (subtitles,
+# bubbles, the article) and where the user is in it.
+
+ABOUT_MAX_CHARS = 30000  # of the artifact's own text, around where the user is
+_EPISODE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$")
+
+
+def about_kind(episode_id):
+    for prefix, kind in (("manga_", "manga"), ("news_", "news"), ("page_", "page")):
+        if episode_id.startswith(prefix):
+            return kind
+    return "video"
+
+
+def _about_transcript(cfg, episode_id):
+    p = episode_dir(cfg, episode_id) / "transcript.json"
+    try:
+        return read_json(p) if p.exists() else None
+    except (OSError, ValueError):
+        return None
+
+
+def resolve_about(cfg, about):
+    """What the phone sent → the `about` a conversation keeps: {episode_id,
+    kind, title, at?}. None when it names nothing usable (a conversation is
+    never about another conversation)."""
+    if not isinstance(about, dict):
+        return None
+    episode_id = str(about.get("episode_id") or "")
+    if not _EPISODE_ID_RE.match(episode_id) or is_chat_id(episode_id):
+        return None
+    t = _about_transcript(cfg, episode_id)
+    title = ((t or {}).get("episode") or {}).get("title") or about.get("title") or episode_id
+    out = {"episode_id": episode_id, "kind": about_kind(episode_id), "title": str(title)[:200]}
+    try:
+        at = float(about.get("at"))
+        if at >= 0 and at == at and at != float("inf"):
+            out["at"] = round(at, 1)
+    except (TypeError, ValueError):
+        pass
+    return out
+
+
+def _clock(secs):
+    secs = int(secs)
+    h, m, s = secs // 3600, secs // 60 % 60, secs % 60
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def _about_window(sentences, here, budget):
+    """The run of sentences to hand over when the whole text is over budget:
+    mostly what led up to `here` (the sentence the user is at), a little of
+    what follows; from the top when there is no position."""
+    sizes = [len(s.get("text") or "") + 1 for s in sentences]
+    if sum(sizes) <= budget:
+        return 0, len(sentences)
+    if here is None:
+        lo = hi = 0
+    else:
+        lo = hi = here
+        ahead = budget * 0.25
+        while hi < len(sentences) and ahead - sizes[hi] >= 0:
+            ahead -= sizes[hi]
+            hi += 1
+    left = budget - sum(sizes[lo:hi])
+    while lo > 0 and left - sizes[lo - 1] >= 0:
+        lo -= 1
+        left -= sizes[lo]
+    while hi < len(sentences) and left - sizes[hi] >= 0:
+        left -= sizes[hi]
+        hi += 1
+    return lo, hi
+
+
+_ABOUT_WORDS = {
+    "video": ("a video they are watching", "watched", "Its subtitles, with the time each line is said"),
+    "manga": ("a manga volume they are reading", "read", "Its text, bubble by bubble, under each page"),
+    "news": ("an article they are reading in the app's news pages", "read", "The article"),
+    "page": ("a discussion thread they are reading", "read", "The thread"),
+}
+
+
+def about_context(cfg, about, max_chars=ABOUT_MAX_CHARS):
+    """The note that opens the agent's first turn of a conversation about
+    something in the app, or "" for a plain conversation. Built from what is
+    on disk now; an artifact whose files are gone still gets its title."""
+    if not about:
+        return ""
+    episode_id, kind = about["episode_id"], about.get("kind") or "video"
+    what, done, text_label = _ABOUT_WORDS.get(kind, _ABOUT_WORDS["video"])
+    t = _about_transcript(cfg, episode_id) or {}
+    ep = t.get("episode") or {}
+    sentences = [s for s in t.get("sentences") or [] if (s.get("text") or "").strip()]
+    at = about.get("at")
+    page_secs = 30.0
+
+    rows = [f"Title: {about.get('title') or ep.get('title') or episode_id}"]
+    uploader = str(ep.get("uploader") or "")
+    if uploader and kind == "video":
+        rows.append(f"Channel / series: {uploader}" + (f", episode {ep['ep_no']}" if ep.get("ep_no") else ""))
+    if str(ep.get("source") or "").startswith("http"):
+        rows.append(f"Source: {ep['source']}")
+    ep_dir = episode_dir(cfg, episode_id)
+    for name in ("curate.json", "manga.json", "news.json"):
+        try:
+            doc = read_json(ep_dir / name) if (ep_dir / name).exists() else {}
+        except (OSError, ValueError):
+            doc = {}
+        if name == "curate.json" and doc.get("synopsis"):
+            rows.append(f"Synopsis (the app's own notes, in English): {doc['synopsis']}")
+        if name == "manga.json" and doc.get("page_secs"):
+            page_secs = float(doc["page_secs"])
+        if name == "news.json":
+            urls = [s.get("url") for s in doc.get("sources") or [] if s.get("url")]
+            if urls:
+                rows.append("Written from: " + ", ".join(urls[:6]))
+
+    # where the user is: the first sentence that has not gone by yet
+    here = None
+    if at is not None and kind in ("video", "manga") and sentences:
+        if kind == "manga":
+            page = int(at // page_secs)
+            here = next((i for i, s in enumerate(sentences) if s["start"] // page_secs >= page), len(sentences))
+            rows.append(f"Where they are: page {page + 1} (marked ▶ below)")
+        else:
+            here = next((i for i, s in enumerate(sentences) if s["end"] > at), len(sentences))
+            rows.append(f"Where they are: about {_clock(at)} in (marked ▶ below)")
+
+    body = []
+    if sentences:
+        lo, hi = _about_window(sentences, here, max_chars)
+        if lo > 0:
+            body.append("[… the earlier part is left out …]")
+        page = None
+        for i in range(lo, hi):
+            s = sentences[i]
+            if i == here:
+                body.append("▶ the user is here")
+            if kind == "manga":
+                p = int(s["start"] // page_secs)
+                if p != page:
+                    page = p
+                    body.append(f"[page {p + 1}]")
+                body.append(s["text"])
+            elif kind == "video":
+                body.append(f"[{_clock(s['start'])}] {s['text']}")
+            else:
+                body.append(s["text"])
+        if here is not None and here >= hi == len(sentences):
+            body.append("▶ the user is here (the end)")
+        if hi < len(sentences):
+            body.append("[… the rest is left out …]")
+
+    note = [f"(A note from the app, not from the user — they do not see it. The user opened this "
+            f"conversation from {what}, to talk about it with you.", "", *rows]
+    if body:
+        note += ["", f"{text_label}:", *body]
+    else:
+        note += ["", "The app has no text for it on hand; go by the title, and look it up if you have web tools."]
+    note += ["",
+             f"Talk about it the way a friend who has {done} it too would: what happens in it, what "
+             "someone meant, a line they did not follow, what you made of it. "
+             + ("They may not have got past the ▶ mark, so do not give away what comes after it unless they ask. "
+                if here is not None and here < len(sentences) else "")
+             + ("Go by the text above rather than by memory when the two differ, and say so plainly when "
+                "something they ask about is not in it. " if body else "")
+             + "The rules do not change: Japanese only, and the same "
+             "<fix>/<reply> shape. The user's message follows.)"]
+    return "\n".join(note)
 
 
 # --- what the agent wrote → text the reader can show -------------------------------

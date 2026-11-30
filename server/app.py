@@ -1584,8 +1584,8 @@ def create_app(cfg, start_worker=True):
 
     @app.get("/chat/{cid}", dependencies=[Depends(auth)])
     def get_chat(cid: str):
-        """One conversation (tools.chat): `{id, episode_id, title, rev, busy,
-        page_secs, block_count, messages}`. A user message carries `state`
+        """One conversation (tools.chat): `{id, episode_id, title, about?,
+        rev, busy, page_secs, block_count, messages}`. A user message carries `state`
         (pending → answered | failed); an assistant message carries `fix`
         (the user's message as a native would write it, or null), `text` and
         `blocks` — runs of sentence idxs into `/transcript/<episode_id>`,
@@ -1602,8 +1602,11 @@ def create_app(cfg, start_worker=True):
 
     @app.post("/chat/{cid}/messages", dependencies=[Depends(auth)])
     def post_chat_message(cid: str, body: dict):
-        """The user said something: `{id, text, at?}` (ids minted on the
-        phone — the conversation's own on its first message). Stored, then
+        """The user said something: `{id, text, at?, about?}` (ids minted on
+        the phone — the conversation's own on its first message). `about`
+        `{episode_id, at?, title?}` on the first message makes it a
+        conversation about that video / manga volume / news item: the agent
+        is handed its text and where the user is in it. Stored, then
         handed to the conversation's agent session off the request thread;
         the answer arrives on GET /chat/{cid}. Idempotent on the message id;
         re-posting a failed message tries it again."""
@@ -1611,7 +1614,8 @@ def create_app(cfg, start_worker=True):
             raise HTTPException(409, "chat is turned off on the server (config chat.enabled)")
         try:
             conv, _ = chat_tool.add_user_message(
-                cfg, cid, body.get("id"), body.get("text"), at=body.get("at"))
+                cfg, cid, body.get("id"), body.get("text"), at=body.get("at"),
+                about=body.get("about"))
         except chat_tool.ChatError as e:
             raise HTTPException(422, str(e))
         if chat_tool.pending(conv):

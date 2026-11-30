@@ -70,6 +70,9 @@ tools/      dumb CLIs (importable modules + argparse mains)
                   as a text episode chat_<id> (tokens, paint, taps, read
                   sittings). server/chat.py is the runner: one resumable
                   headless Claude Code session per conversation
+                  — and, for a conversation opened from the 💬 on a
+                  video / manga volume / news item, the note that hands
+                  the agent its text and where the user is in it
 skills/     /immerse /prepare /recommend /series /manga /ambience /autopilot /journal (built)
   immerse/SKILL.md        pre-watch orchestrator: acquire → coverage → live
                           curation (synopsis/glosses/focal points/picks) →
