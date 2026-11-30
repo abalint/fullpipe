@@ -1,6 +1,6 @@
 ---
 name: newsroom
-description: Builds the day's Japanese front page for the fullPipe Immersion Workstation — everything the user reads on the internet — current events, local information, AI / science, pop culture, what people are talking about (X, 5ch, the Japanese blogs, Hacker News), comic books and game communities — all in Japanese, read on the phone's News tab and measured by the ledger. One `/newsroom` run harvests the verified sources, decides what matters, and YOU (this session and its subagents — no cloud LLM) write each article in Japanese against the user's known words, have a second agent check every claim against the sources, and publish the edition with `tools.news`. Native Japanese pieces pass through unedited with a one-line note. Runs unattended with no questions. `/newsroom` builds today's edition; `/newsroom <desk>` builds one desk; `/newsroom status` prints the latest edition. Use for "/newsroom", "build today's front page", "write the news", "what's in today's edition", "run the newsroom".
+description: Builds the day's Japanese front page for the fullPipe Immersion Workstation — everything the user reads on the internet — current events, local information, AI / science, consumer tech (Apple and Samsung first), pop culture, what people are talking about (X, 5ch, the Japanese blogs, Hacker News), comic books, gaming news with upcoming releases and the user's game communities (GTA6 among them) — all in Japanese, read on the phone's News tab and measured by the ledger. One `/newsroom` run harvests the verified sources, decides what matters, and YOU (this session and its subagents — no cloud LLM) write each article in Japanese against the user's known words, have a second agent check every claim against the sources, and publish the edition with `tools.news`. Native Japanese pieces pass through unedited with a one-line note. Runs unattended with no questions. `/newsroom` builds today's edition; `/newsroom <desk>` builds one desk; `/newsroom status` prints the latest edition. Use for "/newsroom", "build today's front page", "write the news", "what's in today's edition", "run the newsroom".
 ---
 
 # /newsroom — the day's front page, in Japanese
@@ -80,9 +80,9 @@ Fetch an article page only for candidates that survive triage.
 
 Decide per desk what is worth the user's time, following that desk's brief.
 
-- **Coverage desks (local, issues, AI, science) are not ranked by taste.**
-  The test is "would an informed adult in Denver / someone following AI
-  want to have known this?" — not "will they enjoy it".
+- **Coverage desks (local, issues, world, AI, science, tech) are not ranked
+  by taste.** The test is "would an informed adult in Denver / someone
+  following AI / someone who owns the device want to have known this?" — not "will they enjoy it".
 - **Talk desks (buzz-jp, buzz-us, culture, comics, games) are judged by
   "are people talking about it?"** A thread, a post going round, a trailer,
   an argument about a patch all qualify without a news event behind them.
@@ -94,7 +94,8 @@ Decide per desk what is worth the user's time, following that desk's brief.
   where it matters most.
 - There is no quota and no cap. A quiet day is a short edition. Do not pad
   with filler and do not drop something that matters to fit a number.
-- Skip: shopping deals, listicles, celebrity gossip with no event behind
+- Skip: shopping deals (the tech and games feeds are half sale posts in
+  late November), listicles, celebrity gossip with no event behind
   it, press releases that announce nothing.
 
 ## Step 4 — write
@@ -189,7 +190,8 @@ $PY -m tools.news status "$DAY" "…"         # last
 mixed, not news-first**: the writers' rank ranges only order items inside
 a desk (lowest = that desk's lead). `tools.news` deals the desks out in
 turn — each desk's best remaining item, round after round (local, buzz-jp,
-games, us, culture, ai, comics, japan, buzz-us, science, world, issues) —
+games, us, tech, culture, ai, comics, japan, buzz-us, science, world,
+issues) —
 so the first screen spans the whole page and nobody scrolls past thirty
 news items to reach the first thing about a game. So rank honestly inside
 the desk: the item given the desk's lowest rank is the one that appears
@@ -261,9 +263,12 @@ agents verify. Group the desks to fit the day — on a normal 24-hour window:
 | c | japan (40–49), buzz-jp (70–79) |
 | d | ai (50–59), science (60–69) |
 | e | buzz-us (80–84), culture (85–89) |
-| f | games (90–94), comics (95–99) |
+| f | games (90–94) |
+| g | tech (100–109), comics (95–99) |
 
-A short window (a second run the same day) needs three writers or fewer.
+Ranks only order items inside a desk, so tech's range sitting above 99
+costs it nothing. A short window (a second run the same day) needs three
+writers or fewer.
 
 Each writer gets `skills/newsroom/WRITER_BRIEF.md` plus: the edition date,
 when the previous edition was harvested, its desks and rank ranges, its

@@ -44,7 +44,9 @@ The things the user currently leaves Japanese for. Each desk is a brief
 | Zeitgeist, US (national and culture press, Hacker News — Reddit is closed to scripts, see below) | English | created |
 | Zeitgeist, Japan (what the Japanese internet is talking about) | Japanese | native + context note |
 | Pop culture, both countries | both | both |
-| Communities: Pokémon, Elden Ring, handhelds | Japanese-rich | native pass-through |
+| Consumer tech, Apple and Samsung first *(added 2026-11-30)* | Japanese-rich + English | native + created |
+| Gaming news at large and upcoming releases *(added 2026-11-30)* | Japanese-rich + English | native + created |
+| Communities: Pokémon, Elden Ring, handhelds, GTA6 | Japanese-rich | native pass-through |
 | Communities: Crimson Desert, Hitman | mixed | native press + created |
 | Communities: comic books, Old School RuneScape, Guild Wars | English only | created |
 

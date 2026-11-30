@@ -106,7 +106,11 @@ already failed.
    or two **high-craft creator-driven** picks judged from the standing
    candidate pool (`harvest list --status new` holds thousands never looked
    at). An ideas pick from a cluster he has never sampled also counts toward
-   the explore quota; a creator pick does not.
+   the explore quota; a creator pick does not. Since 2026-11-30 also the
+   **news lane** (Step 2, "News pool"): one or two picks per bare pass —
+   more on a pass of ten or more — of tech reviews, gaming news and GTA6
+   video, drawn from what the News tab is covering. They are exploit-lane
+   picks (a stated interest) and never count toward the explore quota.
 
    **The quota is hard and structural:** bare open pass → at least **half** the
    picks from the explore lane; explicit novelty ask → at least **two-thirds**;
@@ -221,7 +225,8 @@ stop to ask, and don't backfill the quota from the exploit lane.
 
 `ytSearch/DESIGN.md` calls this "the single highest-leverage thing AI does here."
 The user can't type these — the genre/format vocabulary is *cultural*, not
-translational. Build **two query pools**, one per lane:
+translational. Build **two query pools**, one per lane, plus the small
+news pool described after them:
 
 **Exploit pool (~8–10 strings)** — from the taste model, as ever:
 
@@ -237,6 +242,44 @@ point is to fetch what the taste-anchored edges structurally cannot. Note which
 queries belong to which pool: the candidate's `seed` field is how lane
 provenance survives into Step 4. (The `related`/`rss` edges serve only the
 exploit lane; search is the explore lane's *only* edge, so give it real strings.)
+
+**News pool (~4–6 strings) — the News tab's interests, as video**
+(2026-11-30, a trial: `taste.md`, first entry). The user reads tech and
+games on the News tab; this pool finds the same subjects with a person
+talking about them. Build it from two places:
+
+```sh
+$PY -m tools.news edition            # latest edition; also the two files before it in
+ls ~/immersion/news/editions/ | tail -3   # ~/immersion/news/editions/<day>.json
+```
+
+- **This week's subjects.** Read the `tech` and `games` items of the last
+  three editions (headline, `story`) and turn the two or three biggest
+  subjects into video searches a Japanese viewer would type: the product
+  or game name plus the format — `Galaxy S27 Ultra 実機レビュー`,
+  `iPhone 18 Pro 比較`, `<新作タイトル> 先行プレイ 感想`, `Nintendo Direct
+  まとめ 感想`. A device or game the page covered this week is the best
+  query there is: the vocabulary is already half-read. No tech or games
+  items yet (the desks started 2026-11-30) → skip to the standing strings.
+- **Standing strings**, rotated so no pass repeats the last one's:
+  `スマホ レビュー 実機` · `ガジェット レビュー 正直` · `Apple 新製品 レビュー` ·
+  `Galaxy レビュー 長期使用` · `ゲームニュース 今週` · `新作ゲーム 発売予定 注目` ·
+  `GTA6 実況` · `GTA6 検証` · `GTA6 小ネタ` · `GTA6 感想 レビュー`.
+
+Judging (Step 4) is the exploit lane's, with what this kind needs: a real
+voice (the synthetic-voice filter bites hard here — much Japanese gaming
+news and "まとめ" video is VOICEVOX; read `tts_markers` on every one); a
+person who has the thing in their hands or has played it, not a spec-sheet
+or press-release read-through; uploaded recently — a review of last year's
+phone is fine, last year's "this week's news" is not (`probe` gives the
+upload date); for GTA6, **no story spoilers** (drop `ストーリー` / `エンディング`
+/ `ネタバレ` / mission-walkthrough titles — play, experiments, discoveries
+and talk are fine) and solo commentary over group crosstalk. Mark the
+`seed` of every candidate from this pool so the pass summary can say how
+the lane did, and write `"news_lane": [<video ids>]` in the pass's line of
+`recommend-log.jsonl`. When `engage recent` shows these being dropped or
+deleted unplayed over a few passes, shrink the lane to one and say so;
+when they are finished or replayed, let it grow like any other vein.
 
 Mode adjustments:
 

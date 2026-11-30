@@ -11,7 +11,7 @@ games — all of it, every day, none of it second-class to hard news.
 
 Two kinds of desk follow from that:
 
-- **Coverage desks** (local, issues, world, AI, science): the test is
+- **Coverage desks** (local, issues, world, AI, science, tech): the test is
   "would an informed adult want to have known this?".
 - **Talk desks** (buzz-jp, buzz-us, culture, comics, games): the test is
   **"are people talking about it?"** — not "did something newsworthy
@@ -83,7 +83,7 @@ endpoints and what is closed):
   allowed due to safety restrictions"), on top of the block page a plain
   request gets. Do not look for a way round it. Its communities (OSRS,
   Guild Wars, Hitman, Crimson Desert, Elden Ring / Nightreign, Pokémon,
-  Steam Deck, comics) are covered from the press and each game's official
+  GTA6, Steam Deck, comics) are covered from the press and each game's official
   feeds. Reddit is dropped for good (user, 2026-11-29: not paying for API
   access, "we can just forget it") — do not propose it again.
 
@@ -182,6 +182,39 @@ no hype, no explaining what a language model is. A paper gets an article
 only when it is a real result; say what was shown and what was not. Where
 a Japanese outlet covered it, add the `native` piece too.
 
+## tech — テック *(coverage desk)*
+
+Consumer technology, added 2026-11-30 (user: "new tech news, especially
+Apple and Samsung"). Phones, tablets, watches, earbuds, computers, the
+operating systems on them, and the companies that make them. **Apple and
+Samsung first**: every real development from either is an item — a product
+announced or released, an OS or One UI update and what it changes, a
+credible leak about the next model (say plainly that it is a leak and who
+reports it), prices in Japan and the US, a lawsuit or regulation that
+changes what a product can do. Other makers (Google Pixel, Sony, Nothing,
+Xiaomi, the chip makers) when the story is big enough that an Apple or
+Samsung owner would hear about it anyway.
+
+Sources: the Japanese side is rich, so most items are `native` — すまほん!!,
+iPhone Mania and 気になる、記になる… carry full text in the feed; ITmedia
+Mobile, ケータイ Watch and Gizmodo Japan are summary-only (fetch the page);
+Apple's and Samsung's own Japanese newsrooms for what was officially said;
+はてブ テクノロジー and Yahoo!ニュース IT for what broke out of the tech
+press. English side for what Japan has not carried yet (`written`):
+9to5Mac, MacRumors, SamMobile, The Verge, Ars Technica.
+
+What people are saying is part of the desk: the 5ch model threads (Apple
+板, 新・mac, スマートフォン for Galaxy) and Yahoo!リアルタイム on launch
+days — a `digest` with real posts when owners are arguing about a new
+model, a price or an update that broke something.
+
+Skip: sale and coupon posts (ブラックフライデー, ポイント還元, carrier
+campaigns — most of the feeds on a quiet day), accessory round-ups, "N
+tips" pieces, benchmark-leak items with nothing but a number. AI model
+news belongs to the `ai` desk even when Apple or Samsung ships it — keep
+it there and give it the same `story` key; the device and the OS stay
+here. Rank range 100–109.
+
 ## science — 科学・数学 *(coverage desk)*
 
 Breakthroughs in maths and the sciences. Sources: Quanta, ScienceDaily,
@@ -217,7 +250,44 @@ the list) — spoiler rule: nothing past the volume the user has reached.
 
 ## games — ゲーム *(talk desk)*
 
-The user's communities — what happened, and what players are saying.
+Three things since 2026-11-30 (user: "general gaming news and upcoming
+releases … actively playing GTA6"): the games world at large, what is
+coming out, and the user's own communities.
+
+- **General gaming news** — what anyone who plays games would have heard
+  today: a big announcement or trailer, a release date set or slipped, a
+  showcase (Nintendo Direct, State of Play, The Game Awards — one article
+  with everything announced, not one per trailer), hardware and platform
+  news (Switch 2, PS5, Xbox, Steam, handhelds), studio closures and
+  acquisitions, a launch that went very well or very badly, sales figures
+  that say something. Japanese side first and mostly `native`. **IGN
+  Japan leads** (user, 2026-11-30: "pretty good" — full text in both its
+  feeds, pages open): read it first, and prefer its piece when several
+  outlets carry the same story, features and opinion pieces included.
+  Then AUTOMATON, 4Gamer, Game*Spark, GAME Watch, the PlayStation and
+  Xbox Japanese blogs; Gematsu, VGC and Eurogamer for what Japan has
+  not carried. The `culture` desk keeps film / TV / music; a games story
+  lives here.
+- **Upcoming releases** — once a week (the Monday edition, or the first
+  edition after a week without one) a short `written` calendar item,
+  `story: "game-releases"`: what comes out in the next two weeks, from
+  ファミ通's schedule — date, title, platforms, one line on what each
+  notable one is. Pick the ones worth knowing, not all two hundred.
+  Between calendars, a date announced, moved or cancelled for a game people
+  are waiting for is its own item.
+- **GTA6 (グランド・セフト・オートVI)** — the game the user is playing now
+  (PS5 / Xbox; released November 2026). Every patch and what it changes,
+  GTA Online additions, Rockstar's announcements, sales and records, and
+  above all what players are finding and saying: the 5ch 家庭用ゲーム
+  running thread (`【GTA6】Grand Theft Auto VI`) and X via Yahoo!リアルタイム
+  as a `digest` with real posts; for the press, IGN Japan first (its
+  news feed is the richest on the game — pass its pieces through
+  `native`), then AUTOMATON's `GTA6` search feed and Game*Spark. ハード・業界 threads about it are mostly
+  console-war bait — use one only when the thing being argued about is
+  itself news. **Spoiler rule:** no story beats, mission outcomes or
+  endings in headline, summary or body; discoveries, systems, vehicles,
+  bugs, money methods and the map are fine. A guide-shaped piece ("how to
+  find X") is not an item.
 
 - **Pokémon, Elden Ring / Nightreign, handheld gaming PCs** — Japanese
   side is rich. Press items from 4Gamer, AUTOMATON (its search feed), Game

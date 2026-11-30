@@ -26,7 +26,9 @@ starts failing rather than trusting this file. Volumes are rough.
 科学ニュース+ `egg/scienceplus` · ポケモン `medaka/poke` · 家ゲーRPG
 `pug/gamerpg` (Elden Ring / Nightreign console threads) · PCゲーム `egg/game`
 (Elden Ring PC) · Steam `krsw/steam` (Steam Deck / UMPC thread) · ハード・業界
-`krsw/ghard` · AI `krsw/ai` · 数学 `rio2016/math`.
+`krsw/ghard` · AI `krsw/ai` · 数学 `rio2016/math`. Added 2026-11-30: 家庭用ゲーム
+`pug/famicom` (GTA6) · Apple `mao/apple2` · 新・mac `egg/mac` · スマートフォン
+`egg/smartphone` (Galaxy) — details in the two sections further down.
 
 Added 2026-11-29 (each fetched once, 200 with real items):
 はてな匿名ダイアリー `https://anond.hatelabo.jp/rss` (newest posts, unfiltered —
@@ -87,6 +89,84 @@ Per-topic yield from title matching is small: a few Pokémon items a day
 (much of it merchandise), Elden Ring and handheld PCs a few times a week.
 "ROG" alone matches mice and desktops. The 5ch running threads are the
 daily pulse for those communities; the press is the occasional news.
+
+### Gaming news at large, releases and GTA6 — verified 2026-11-30
+
+**IGN Japan is the lead source for this desk** (user, 2026-11-30: "IGN
+Japan is pretty good"). Two feeds, both with the article text in the feed
+(median ~1,000 chars, features up to ~4,000; gallery items are empty):
+`https://jp.ign.com/feed.xml` — everything, 40 items, ~3–4 a day — and
+`https://jp.ign.com/news.xml` — news only, 40 items reaching back a month
+(16 of the 40 were GTA6 on the day checked). Article pages open to a plain
+request (200, full text in the HTML), so a truncated feed body can be
+completed from the page. Its topic pages (`/grand-theft-auto-vi`, `/tech`)
+load their lists by script — use the feeds and match on the URL slug
+(`jp.ign.com/grand-theft-auto-vi/…`) or the title. Skip its Amazon sale
+posts (slug `gaming-device`, "タイムセール"). Also: PlayStation.Blog 日本語 `https://blog.ja.playstation.com/feed/`
+(full text, 10 items) · Xbox Wire Japan `https://news.xbox.com/ja-jp/feed/`
+(full text, 10 items).
+
+Release calendar: ファミ通 `https://www.famitsu.com/schedule/` →
+`__NEXT_DATA__` → `props.pageProps.scheduleTitleGroupsData.data[]` — one
+entry per release day (`releaseDateFull`, `releaseDateOrder` as YYYYMMDD)
+with `gameTitles[].gameTitleItems[]` (`nameJa`, `platform`, `price`,
+`releaseDateType`). The page served is the coming month; other months
+untested. Undocumented structure. 4Gamer's schedule page answers 403 and
+GAME Watch has no schedule page; Steam's
+`store.steampowered.com/api/featuredcategories?cc=jp&l=japanese`
+`coming_soon` is DLC and demos, not a calendar — not used.
+
+GTA6: AUTOMATON search feed `https://automaton-media.com/?s=GTA6&feed=rss2`
+(~20 items a week in launch month; summaries ~800 chars, pages readable) ·
+5ch 家庭用ゲーム `pug/famicom` — the running thread is titled
+`【GTA6】Grand Theft Auto VI [グランド・セフト・オート6]` (find the current
+part in `subject.txt`); ハード・業界 `krsw/ghard` has many high-count GTA6
+threads but they are console-war threads · Yahoo!リアルタイム
+`…/realtime/search?p=GTA6` (40 real posts) · Game*Spark and IGN Japan by
+title match. English: VGC `https://www.videogameschronicle.com/feed/` (10
+items, summaries; patch notes and sales) · Gematsu
+`https://www.gematsu.com/feed` (release dates and announcements, 20 items,
+summaries) · Eurogamer (above). Rockstar's Newswire
+(`rockstargames.com/newswire`, `/jp/newswire`) is an empty JavaScript shell
+to a plain request — official posts are read through the press that
+quotes them. GTA6 is not on Steam, so the Steam news API has nothing.
+
+### Consumer tech (Apple, Samsung, phones) — verified 2026-11-30
+
+Full text in the feed: すまほん!! `https://smhn.info/feed` (~10/day, phones
+and gadgets, ~5,000 chars) · iPhone Mania `https://iphone-mania.jp/feed/`
+(30 items, ~5/day, Apple with a lot of sale posts mixed in) · 気になる、
+記になる… `https://taisy0.com/feed` (Apple-leaning, ~8/day) · Samsung
+Newsroom 日本 `https://news.samsung.com/jp/feed` (official, a few a week).
+
+Summary only (fetch the page for a body, untested per site): ITmedia
+Mobile `https://rss.itmedia.co.jp/rss/2.0/mobile.xml` (~20/day) · ケータイ
+Watch `https://k-tai.watch.impress.co.jp/data/rss/1.0/ktw/feed.rdf` (~10/day,
+many carrier-campaign posts) · AV Watch
+`https://av.watch.impress.co.jp/data/rss/1.0/avw/feed.rdf` · Gizmodo Japan
+`https://www.gizmodo.jp/index.xml` (~20/day, half shopping) · Apple
+Newsroom 日本 `https://www.apple.com/jp/newsroom/rss-feed.rss` (official;
+titles and a line — the press-release page has the text). Also はてブ
+テクノロジー (`hotentry/it.rss`) and Yahoo!ニュース IT (`topics/it.xml`),
+listed above. macotakara has no feed at `/feed` (404).
+
+5ch model threads (`subject.txt`, find the current part by name): Apple
+`mao/apple2` (iPhone, iPad, Apple Watch — one running thread per model) ·
+新・mac `egg/mac` · スマートフォン `egg/smartphone` (one thread per Galaxy
+model) · Android `egg/android` (Galaxy Tab). The old iOS board `fate/ios`
+is dead threads about old models.
+
+English: 9to5Mac `https://9to5mac.com/feed/` (full text, ~15/day) ·
+MacRumors `https://feeds.macrumors.com/MacRumors-All` (full text) ·
+SamMobile `https://www.sammobile.com/feed/` (full text, 10 items — turns
+over within a day, so a nightly read sees only the last ~8 hours) · Samsung
+Global Newsroom `https://news.samsung.com/global/feed` · The Verge
+`https://www.theverge.com/rss/index.xml` · 9to5Google
+`https://9to5google.com/feed/` · Android Authority
+`https://www.androidauthority.com/feed/` · Ars Technica gadgets
+`https://arstechnica.com/gadgets/feed/` · Engadget
+`https://www.engadget.com/rss.xml`. On Cyber Monday (the day checked)
+about half of every one of these was deal posts.
 
 ### Audio (direct mp3 enclosures, all tested)
 

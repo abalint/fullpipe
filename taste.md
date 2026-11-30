@@ -11,6 +11,18 @@ below, and a bare `/recommend` acts on them without being told. A statement
 stays until he says otherwise; "sick of X" is an appetite, not a ban — bring a
 kind back in small doses after a few weeks, and watch what he does with it.*
 
+- **2026-11-30 — news interests into the video picks (a trial).** "We can also
+  try to bleed my news interests into YouTube searches, showing more things
+  like tech reviews and gaming news content." The interests he named for the
+  News tab the same day: new tech, **especially Apple and Samsung**; general
+  gaming news and upcoming releases; **GTA6, which he is playing now**. So:
+  Japanese tech reviews (a person with the device in hand — スマホ / ガジェット
+  レビュー, 実機, 開封, 比較, 長期使用), gaming news and new-release talk, and
+  GTA6 videos by real voices. His word was "try": a small standing share of
+  each pass, judged by what he does with it — not a vein yet. Two older
+  notes still apply to the shape, not the topic: ★2 on 車レビュー (expertise
+  block, 2026-09-17) and the synthetic-voice rule, which removes a large
+  part of Japanese gaming-news YouTube.
 - **2026-11-29 — the system must work on its own.** "you shouldnt have to ask for
   anything, it should work on its own." "i want an endless stream of enjoyable
   content that keeps me engaged … active learning from constant activity and

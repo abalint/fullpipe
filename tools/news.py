@@ -269,8 +269,8 @@ def latest_edition_date(cfg):
 # The page is everything, not a newspaper (NEWSROOM.md): desks are dealt out
 # in turn so the first screen spans the whole page. Coverage and talk desks
 # alternate; a desk not listed takes its turn after these, in name order.
-DESK_ROTATION = ("local", "buzz-jp", "games", "us", "culture", "ai", "comics",
-                 "japan", "buzz-us", "science", "world", "issues")
+DESK_ROTATION = ("local", "buzz-jp", "games", "us", "tech", "culture", "ai",
+                 "comics", "japan", "buzz-us", "science", "world", "issues")
 
 
 def _order(items):
