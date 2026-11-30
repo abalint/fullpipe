@@ -39,6 +39,7 @@ from tools import series as series_tool
 from tools import manga as manga_tool  # noqa: E402
 from tools import ambience as ambience_tool  # noqa: E402
 from tools import news as news_tool  # noqa: E402
+from tools import thumbs as thumbs_tool  # noqa: E402
 from tools import chat as chat_tool  # noqa: E402
 from server import chat as chat_runner_mod  # noqa: E402
 from tools.pages import is_page_source  # noqa: E402
@@ -596,9 +597,27 @@ def create_app(cfg, start_worker=True):
                 f"SELECT id FROM episodes WHERE watched = 1 AND id IN ({marks})", ids)}
         d = news_tool.editions_dir(cfg)
         dates = sorted((p.stem for p in d.glob("*.json")), reverse=True) if d.exists() else []
+        # pictures for the phone's feed (tools.thumbs): found in the background,
+        # `image` says what is known so far (true · false · null = not looked)
+        if start_worker:  # not under test: this reads the stories' source pages
+            thumbs_tool.warm(cfg, ids)
         return {**edition,
-                "items": [{**it, "read": it["id"] in read} for it in edition["items"]],
+                "items": [{**it, "read": it["id"] in read,
+                           "image": thumbs_tool.state(cfg, it["id"])}
+                          for it in edition["items"]],
                 "dates": dates}
+
+    @app.get("/thumb/{episode_id}")
+    def get_thumb(episode_id: str, request: Request, t: str | None = None):
+        """A front-page item's picture (tools.thumbs), a small JPEG. 404 until
+        one has been found — GET /frontpage starts the looking."""
+        media_auth(request, t)
+        if not news_tool.is_news_id(episode_id):
+            raise HTTPException(404, f"no picture for {episode_id}")
+        path = thumbs_tool.thumb_path(cfg, episode_id)
+        if not path.is_file():
+            raise HTTPException(404, f"no picture for {episode_id}")
+        return FileResponse(path, media_type="image/jpeg")
 
     @app.get("/news/{episode_id}", dependencies=[Depends(auth)])
     def get_news(episode_id: str):

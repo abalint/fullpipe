@@ -186,6 +186,14 @@ $PY -m tools.news add ARTICLE.json          # per article; re-adding the same ke
 $PY -m tools.news status "$DAY" "…"         # last
 ```
 
+**Pictures.** `add` grabs each item's card picture by itself (`tools.thumbs`):
+the share picture (`og:image`) of `origin.url`, else of the first source
+that has one — so list the source that actually shows the story first. When
+you saw a better picture while harvesting (the product shot, the photo the
+story is about), name it in the article: `"image": "https://…jpg"`. `attach`
+uses the clip's thumbnail for an item that still has none. Nothing to do
+when no source has a picture; the item is a text card.
+
 `rank` orders the edition (urgent items are always first). **The page is
 mixed, not news-first**: the writers' rank ranges only order items inside
 a desk (lowest = that desk's lead). `tools.news` deals the desks out in

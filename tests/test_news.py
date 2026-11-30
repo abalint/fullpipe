@@ -378,3 +378,118 @@ class TestRoutes(ServerTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestThumbs(ServerTestBase):
+    """tools.thumbs — a picture per front-page item, for the phone's feed."""
+
+    PAGE = ('<html><head><meta name="twitter:image" content="/tw.png">'
+            "<meta content='https://img.example/a.jpg?x=1&amp;y=2' property='og:image'>"
+            "</head></html>")
+
+    @staticmethod
+    def _png(w, h, flat=False):
+        import io
+        from PIL import Image
+        buf = io.BytesIO()
+        im = Image.new("RGBA", (w, h), (200, 30, 30, 255))
+        if not flat:  # a picture has more than one colour in it
+            px = im.load()
+            for x in range(w):
+                for y in range(0, h, 4):
+                    px[x, y] = (x * 255 // w, y * 255 // h, 90, 255)
+                    if y + 1 < h:
+                        px[x, y + 1] = (y * 255 // h, 40, x * 255 // w, 255)
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    def test_page_image_prefers_og_and_resolves(self):
+        from tools import thumbs as T
+        self.assertEqual(T.page_image(self.PAGE, "https://site.example/a/b"),
+                         "https://img.example/a.jpg?x=1&y=2")
+        self.assertEqual(T.page_image('<meta name="twitter:image" content="/tw.png">',
+                                      "https://site.example/a/b"), "https://site.example/tw.png")
+        self.assertIsNone(T.page_image("<html></html>", "https://site.example"))
+
+    def test_ensure_stores_a_small_jpeg_and_remembers_a_miss(self):
+        from tools import thumbs as T
+        N.add(article(), self.cfg, log=lambda m: None)
+        calls = []
+
+        def get(url, limit):
+            calls.append(url)
+            if url.startswith("https://img.example/"):
+                return self._png(1600, 900), "image/png"
+            return self.PAGE.encode(), "text/html; charset=utf-8"
+
+        self.assertIsNone(T.state(self.cfg, EP))
+        path = T.ensure(self.cfg, EP, get=get)
+        self.assertTrue(path.is_file())
+        from PIL import Image
+        with Image.open(path) as im:
+            self.assertEqual((im.format, im.size), ("JPEG", (640, 360)))
+        self.assertIs(T.state(self.cfg, EP), True)
+        n = len(calls)
+        T.ensure(self.cfg, EP, get=get)  # found once, never asked again
+        self.assertEqual(len(calls), n)
+
+        # a logo is not a picture → remembered as "none"
+        N.add(article(date="2026-11-27", key="old", headline="昨日の話。"),
+              self.cfg, log=lambda m: None)
+        tiny = lambda url, limit: ((self._png(64, 64), "image/png") if "img.example" in url
+                                   else (self.PAGE.encode(), "text/html"))
+        self.assertIsNone(T.ensure(self.cfg, "news_20261127_old", get=tiny))
+        self.assertIs(T.state(self.cfg, "news_20261127_old"), False)
+        # so is a site's logo card: flat colour, or named as the default
+        self.assertIsNone(T.to_jpeg(self._png(1200, 630, flat=True)))
+        self.assertIsNotNone(T.to_jpeg(self._png(1200, 630)))
+        self.assertTrue(T._GENERIC_RE.search("https://s.yimg.jp/images/news/ogp_default.png"))
+
+    def test_unreachable_source_is_tried_again(self):
+        from tools import thumbs as T
+        N.add(article(), self.cfg, log=lambda m: None)
+
+        def down(url, limit):
+            raise T.Unreachable("offline")
+
+        self.assertIsNone(T.ensure(self.cfg, EP, get=down))
+        self.assertIsNone(T.state(self.cfg, EP))  # no "none" marker
+
+    def test_frontpage_image_flag_and_thumb_route(self):
+        from tools import thumbs as T
+        N.add(article(), self.cfg, log=lambda m: None)
+        with unittest.mock.patch.object(T, "warm", return_value=None):
+            fp = self.client.get("/frontpage", headers=self.auth).json()
+            self.assertIsNone(fp["items"][0]["image"])
+            self.assertEqual(self.client.get(f"/thumb/{EP}", headers=self.auth).status_code, 404)
+            T.thumb_path(self.cfg, EP).write_bytes(b"\xff\xd8jpeg")
+            fp = self.client.get("/frontpage", headers=self.auth).json()
+            self.assertIs(fp["items"][0]["image"], True)
+        r = self.client.get(f"/thumb/{EP}", headers=self.auth)
+        self.assertEqual((r.status_code, r.headers["content-type"]), (200, "image/jpeg"))
+        self.assertEqual(self.client.get(f"/thumb/{EP}").status_code, 401)
+        self.assertEqual(self.client.get("/thumb/yt_abcDEF12345", headers=self.auth).status_code, 404)
+
+    def test_grab_looks_again_and_honours_the_named_picture(self):
+        from tools import thumbs as T
+        N.add(article(), self.cfg, log=lambda m: None)
+        none = lambda url, limit: (b"<html></html>", "text/html")
+        self.assertFalse(T.grab(self.cfg, EP, get=none))
+        self.assertIs(T.state(self.cfg, EP), False)
+        # a re-add that names a picture: looked for again, that one first
+        N.add(article(image="https://cdn.example/pick.png"), self.cfg, log=lambda m: None)
+        asked = []
+
+        def get(url, limit):
+            asked.append(url)
+            return self._png(800, 450), "image/png"
+
+        self.assertTrue(T.grab(self.cfg, EP, get=get))
+        self.assertEqual(asked, ["https://cdn.example/pick.png"])
+        # naming another one replaces it; the same one is left alone
+        N.add(article(image="https://cdn.example/other.png"), self.cfg, log=lambda m: None)
+        self.assertTrue(T.grab(self.cfg, EP, get=get))
+        self.assertTrue(T.grab(self.cfg, EP, get=get))
+        self.assertEqual(asked[1:], ["https://cdn.example/other.png"])
+        with self.assertRaises(N.ArticleError):
+            N.validate(article(image="pick.png"))

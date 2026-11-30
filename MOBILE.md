@@ -404,19 +404,28 @@ if best-in-class furigana/tap typography is worth a separate codebase.
   phone through the news view (the newsroom reads threads with `tools/pages.py` and carries
   real posts as reactions). `POST /jobs` refuses a thread URL; the Read tab is manga only.
   Mentions of page jobs / the Pages tab elsewhere in this document are history.
-- **Home-screen widget (2026-11-30).** `FullpipeWidget` — a ▶ that plays / pauses the Listen queue
-  with the app closed (`PassiveAudioService` `ACTION_WIDGET_PLAY`, started from the widget's
-  snapshot playlist), the day's unread headlines turning over every 8 s (a `ViewFlipper` inside
-  the launcher — no wake-ups; each refresh starts one headline further on), and buttons into the
-  clips feed, the next ready video and the front page. Everything it shows lives in the webview's
-  localStorage, so the page hands it a snapshot (`src/widget.ts` → `WidgetPlugin.update`) on start,
-  on every view change and on leaving the app; the widget also pulls `/frontpage` itself (≤ every
-  20 min, quiet offline) so the headlines are today's before the app is opened. Taps come back as
-  routes (`#/clips`, `#/player/<id>`, `#/front/~/<news id>` = open that article). One widget, a
-  layout per size (`RemoteViews(Map<SizeF, …>)`, 16 sizes): a one-row button bar, a stacked layout
-  for the cover screen, and a side-by-side one (videos left, headlines right) from 520 dp wide for
-  the inner screen — the launcher picks on fold / unfold. Colours follow the wallpaper (Android 12+).
-  `onAppWidgetOptionsChanged` logs the sizes the launcher reports (`adb logcat -s FullpipeWidget`).
+- **Home-screen widget (2026-11-30).** `FullpipeWidget` — the day's dashboard, built to be the
+  first thing on the phone: a strip on top and a scrolling feed of picture cards under it (the
+  first version — four text rows and five headlines turning over — was rejected the same day as
+  empty; the model is the launcher's own news page). **Strip:** ▶ plays / pauses the watch queue's
+  *audio content* (podcasts, radio, anything last followed in the player's 🎧 mode — `upnext.ts`
+  `isAudioContent`) with the app closed, as active listening (`PassiveAudioService`
+  `ACTION_WIDGET_PLAY`, kind `watch`; never the passive Listen shelf); today's minutes; labelled
+  buttons into the clips feed, the video list and the front page. **Feed:** what was left
+  part-way first, then a video for every two unread headlines, and a clips card; each card opens
+  the thing itself (`#/player/<id>`, `#/front/~/<news id>`, `#/clips`). A collection inside the
+  RemoteViews (`RemoteCollectionItems`, Android 12+), two columns of big cards from 520 dp wide
+  (inner screen), compact rows on the cover screen, the old headline flipper under 200 dp high.
+  **Pictures** (`WidgetImages`, small 16:9 JPEGs in `files/widget_img`, handed to the launcher by
+  `WidgetImageProvider` as content:// addresses): a video gets YouTube's thumbnail, else a frame
+  of the file on the phone (at the resume point when part-way); the clips card a frame of one
+  offline clip; a story the server's picture — `GET /thumb/<news id>`, found by `tools/thumbs.py`
+  from the story's source page (`og:image`), started by `GET /frontpage`, which stamps each item
+  `image`. A story with no picture is a text card. Everything the widget shows lives in the
+  webview's localStorage, so the page hands it a snapshot (`src/widget.ts` →
+  `WidgetPlugin.update`) on start, on every view change and on leaving the app; the widget also
+  pulls `/frontpage` itself (≤ every 20 min, quiet offline). Colours follow the wallpaper.
+  `adb logcat -s FullpipeWidget` shows the sizes the launcher reports and pictures it could not get.
 - **Back button (2026-11-29).** Capacitor leaves the Android back button to the (absent) App
   plugin, so it used to finish the activity from any view. `MainActivity` now handles it: the
   page gets first refusal (`window.fpBack` in `main.ts` — an open menu, fullscreen), then the

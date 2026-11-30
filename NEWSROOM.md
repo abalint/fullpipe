@@ -273,6 +273,14 @@ Built (2026-11-28):
   `SOURCES.md` is the verified source list, `DESKS.md` the desk briefs.
   First run 2026-11-28.
 
+- **Pictures** (2026-11-30): every item gets a card picture when a source
+  has one — `tools.news add` calls `tools.thumbs.grab`: the article's own
+  `image` (the curator's pick), else the attached clip's thumbnail, else the
+  share picture (`og:image`) of `origin.url` / the sources in order; a small
+  JPEG at `<episode_dir>/thumb.jpg`, `thumb.none` when nothing has one.
+  `GET /frontpage` stamps each item `image`, `GET /thumb/<id>` serves it.
+  The News tab shows it beside the headline (kept on the phone with the
+  bundle, so offline too) and the home-screen widget on the item's card.
 - **Related video** (2026-11-29): `tools.news clips` searches the four
   broadcaster channels for a story's keywords and keeps only clips uploaded
   in the last two days; `tools.news attach` queues the chosen clip as a

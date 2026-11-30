@@ -138,6 +138,9 @@ def validate(article):
             errs.append("a native item needs origin.url")
     elif not sources:
         errs.append("a created item needs at least one source")
+    image = article.get("image")
+    if image is not None and not re.match(r"https?://\S+$", str(image)):
+        errs.append("image must be the http(s) address of a picture")
     key = article.get("key")
     if key is not None and not _KEY_RE.match(str(key)):
         errs.append("key must be lowercase letters, digits and hyphens")
@@ -316,6 +319,9 @@ def add(article, cfg, log=print):
         "urgent": bool(article.get("urgent")),
         "story": article.get("story") or None,
         "video": article.get("video") or None,
+        # a picture the curator picked for the card; without one tools.thumbs
+        # takes the share picture of the origin / first source that has one
+        "image": article.get("image") or None,
         "origin": article.get("origin") or None,
         "sources": article.get("sources") or [],
         "page_secs": BLOCK_SECS,
@@ -592,6 +598,10 @@ def main(argv=None):
             article = read_json(args.article)
             out = (check(article, cfg) if args.cmd == "check"
                    else add(article, cfg, log=lambda m: print(m, file=sys.stderr)))
+            if args.cmd == "add":  # the card's picture, from the sources
+                from tools import thumbs
+                out["image"] = thumbs.grab(cfg, out["id"])
+                print(f"picture: {'yes' if out['image'] else 'none found'}", file=sys.stderr)
         elif args.cmd == "status":
             out = set_status(cfg, args.date, args.line)
         elif args.cmd == "unproofed":
@@ -606,6 +616,9 @@ def main(argv=None):
             try:
                 out = attach(cfg, args.news_id, args.video,
                              log=lambda m: print(m, file=sys.stderr))
+                from tools import thumbs
+                if not thumbs.state(cfg, args.news_id):  # the clip's thumbnail will do
+                    out["image"] = thumbs.grab(cfg, args.news_id)
             except KeyError:
                 print(f"no staged news item {args.news_id}", file=sys.stderr)
                 return 2
