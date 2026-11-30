@@ -817,7 +817,7 @@ MEDIA = ("watch", "read", "listen")
 MEDIUM_OF_MODE = {"on": "watch", "kw": "watch", "off": "watch", "audio": "watch",
                   "prep": "watch", "unknown": "watch",
                   "listen": "listen", "manga": "read", "page": "read", "read": "read"}
-READ_EPISODE_KINDS = ("manga", "page", "news")
+READ_EPISODE_KINDS = ("manga", "page", "news", "chat")  # chat = the AI chat's replies (tools.chat)
 # Marks made outside any medium: a list review (POST /lists/mark), the
 # confirm queue, a bulk import. They show up beside the media in query_media.
 OFF_MEDIUM_CHANNELS = ("list", "confirm", "import")
@@ -2676,16 +2676,18 @@ def occurrences_from_coverage(cov):
     return out
 
 
-def backfill_occurrences(conn, episodes_root):
+def backfill_occurrences(conn, episodes_root, only=None):
     """Stamp occ / occ_clean / occ_near / at (occurrence sentence times) and
     t (the recorded sentence's start) onto exposure rows whose episode still
     has a coverage.json under episodes_root (purged episodes can't be
     recounted; their rows keep reading as one occurrence). Re-runnable — a
-    row already carrying the values is left alone unless the recount differs."""
+    row already carrying the values is left alone unless the recount differs.
+    `only` = one episode id: the recount for a transcript that grows (a chat —
+    tools.chat — whose exposure rows were written when it was shorter)."""
     root = Path(episodes_root)
     episodes = 0
     updated = 0
-    for cov_path in sorted(root.glob("*/coverage.json")):
+    for cov_path in sorted(root.glob(f"{only or '*'}/coverage.json")):
         try:
             cov = json.loads(cov_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):

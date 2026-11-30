@@ -283,10 +283,11 @@ def run_coverage(cfg, episode_id, record=True, conn=None):
         # counts, so a reader sitting's page spans become a reading speed
         # (ledgerctl.query_reading). manga.json knows the page length.
         if transcript["episode"].get("kind") in lc.READ_EPISODE_KINDS:
-            # manga.json / news.json know the page (block) length
+            # manga.json / news.json / chat.json know the page (block) length
             page_secs = next(
                 (read_json(p).get("page_secs")
-                 for p in (episode_dir(cfg, episode_id) / n for n in ("manga.json", "news.json"))
+                 for p in (episode_dir(cfg, episode_id) / n
+                           for n in ("manga.json", "news.json", "chat.json"))
                  if p.exists()), None) or 30.0
             lc.set_page_words(conn, episode_id,
                               lc.page_words_from_sentences(cov["sentences"], page_secs))

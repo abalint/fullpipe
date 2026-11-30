@@ -20,6 +20,13 @@
     "at": "22:00",
     "catch_up_hours": 8
   },
+  "chat": {
+    "_comment": "the phone's Chat tab (server/chat.py): each message is handed to a headless Claude Code session on this machine, one resumable session per conversation. model = a claude CLI model alias; tools = the built-in tools the agent may use (web lookups only by default; [] = none); timeout = seconds one turn may take. enabled false = the server refuses chat messages.",
+    "enabled": true,
+    "model": "opus",
+    "tools": ["WebSearch", "WebFetch"],
+    "timeout": 180
+  },
   "known_words": {
     "interval_threshold": 21,
     "cache_hours": 6,

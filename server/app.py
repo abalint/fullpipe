@@ -39,6 +39,8 @@ from tools import series as series_tool
 from tools import manga as manga_tool  # noqa: E402
 from tools import ambience as ambience_tool  # noqa: E402
 from tools import news as news_tool  # noqa: E402
+from tools import chat as chat_tool  # noqa: E402
+from server import chat as chat_runner_mod  # noqa: E402
 from tools.pages import is_page_source  # noqa: E402
 from tools._staging import (  # noqa: E402
     downloads_dir, episode_dir, load_coverage, load_transcript, read_json, video_file)
@@ -198,6 +200,10 @@ def create_app(cfg, start_worker=True):
             if nightly.settings(cfg)["enabled"]:
                 threading.Thread(target=nightly.loop, args=(cfg,),
                                  name="nightly-clock", daemon=True).start()
+            # the AI chat's runner (server.chat): each turn the phone posts
+            # goes to a headless Claude Code session
+            if chat_runner_mod.settings(cfg)["enabled"]:
+                app.state.chat.start()
         yield
         if worker:
             worker.stop()
@@ -1565,6 +1571,52 @@ def create_app(cfg, start_worker=True):
         if path.suffix != ".mp4" or not path.is_relative_to(root) or not path.is_file():
             raise HTTPException(404, f"no such clip: {episode_id}/{name}")
         return FileResponse(path, media_type="video/mp4")
+
+    # --- chat (the phone's Chat tab — tools.chat, server.chat) ---------------------
+
+    app.state.chat = chat_runner_mod.ChatRunner(cfg)
+
+    @app.get("/chat", dependencies=[Depends(auth)])
+    def get_chats():
+        """Every conversation, newest first: `{conversations: [{id, title,
+        created_at, updated_at, messages, busy}]}`."""
+        return {"conversations": chat_tool.summaries(cfg)}
+
+    @app.get("/chat/{cid}", dependencies=[Depends(auth)])
+    def get_chat(cid: str):
+        """One conversation (tools.chat): `{id, episode_id, title, rev, busy,
+        page_secs, block_count, messages}`. A user message carries `state`
+        (pending → answered | failed); an assistant message carries `fix`
+        (the user's message as a native would write it, or null), `text` and
+        `blocks` — runs of sentence idxs into `/transcript/<episode_id>`,
+        which with `/definitions`, `/episodes/{id}/paint`, `/taps` and
+        `/viewtime` serve a conversation like any text kind. `busy` = the
+        agent still owes an answer; the phone polls `rev` while it is."""
+        try:
+            conv = chat_tool.load(cfg, cid)
+        except chat_tool.ChatError as e:
+            raise HTTPException(422, str(e))
+        if conv is None:
+            raise HTTPException(404, f"no conversation {cid}")
+        return chat_tool.public(conv)
+
+    @app.post("/chat/{cid}/messages", dependencies=[Depends(auth)])
+    def post_chat_message(cid: str, body: dict):
+        """The user said something: `{id, text, at?}` (ids minted on the
+        phone — the conversation's own on its first message). Stored, then
+        handed to the conversation's agent session off the request thread;
+        the answer arrives on GET /chat/{cid}. Idempotent on the message id;
+        re-posting a failed message tries it again."""
+        if not chat_runner_mod.settings(cfg)["enabled"]:
+            raise HTTPException(409, "chat is turned off on the server (config chat.enabled)")
+        try:
+            conv, _ = chat_tool.add_user_message(
+                cfg, cid, body.get("id"), body.get("text"), at=body.get("at"))
+        except chat_tool.ChatError as e:
+            raise HTTPException(422, str(e))
+        if chat_tool.pending(conv):
+            app.state.chat.wake(cid)
+        return chat_tool.public(conv)
 
     @app.post("/journal", dependencies=[Depends(auth)])
     def post_journal(body: dict):

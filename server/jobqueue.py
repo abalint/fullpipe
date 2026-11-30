@@ -115,20 +115,23 @@ def job_dict(row):
 def job_kind(job_id):
     """'page' (5ch thread, tools.pages) · 'manga' (a volume, tools.manga) ·
     'news' (a front-page item, tools.news — never a queue row, but its
-    episode id reaches /taps and /watched like any other) · 'episode'
-    (everything that plays)."""
+    episode id reaches /taps and /watched like any other) · 'chat' (an AI
+    chat conversation's replies, tools.chat — no queue row either) ·
+    'episode' (everything that plays)."""
     if job_id.startswith("page_"):
         return "page"
     if job_id.startswith("manga_"):
         return "manga"
     if job_id.startswith("news_"):
         return "news"
+    if job_id.startswith("chat_"):
+        return "chat"
     return "episode"
 
 
 def is_text_kind(job_id):
     """Read, not played: no video, no cards, no card selection on taps."""
-    return job_kind(job_id) in ("page", "manga", "news")
+    return job_kind(job_id) in ("page", "manga", "news", "chat")
 
 
 def enqueue(conn, source, *, title=None, series=None, series_title=None, ep_no=None,
