@@ -1496,7 +1496,7 @@ def remove_non_vocab(conn, key):
     return {"key": key, "removed": cur.rowcount}
 
 
-BEHAVIOR_KINDS = ("choice", "removed", "skip", "clip")
+BEHAVIOR_KINDS = ("choice", "removed", "skip", "clip", "clip_flag")
 
 
 def record_behavior(conn, kind, episode_id, data=None, event_id=None, ts=None):

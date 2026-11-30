@@ -128,6 +128,13 @@ class ServerClipsTest(ServerTestBase):
             "secs": 12, "loops": 2, "dur": 4.6, "opened": True})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(list(clips.shown_log(lconn)), [c["id"]])
+        # 👎: out of the rotation, and no longer one of its word's clips
+        r = self.client.post("/events", headers=self.auth, json={
+            "id": "f1", "kind": "clip_flag", "episode_id": EP, "clip": c["id"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(clips.flagged(lconn), {c["id"]})
+        self.assertEqual(self.client.get("/clips", headers=self.auth).json()["clips"], [])
+        self.assertEqual(self.app.state.clip_sweep(), 0)  # the pick is not re-cut
 
     def test_sweep_on_request(self):
         conn = q.open_queue(queue_db_path(self.cfg))

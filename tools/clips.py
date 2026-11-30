@@ -36,6 +36,9 @@ ranges, or the finished flag for an episode from before ranges).
     no grading — nothing is tested — so this is an expanding-interval
     schedule in the FSRS spirit, not FSRS's memory model. A ✗ on the word
     makes it unknown again and the clip is simply back in rotation.
+  - A clip the user thumbed down (the phone's 👎 — a `clip_flag` behaviour
+    event) is never served again, and stops counting towards its word's
+    TARGET_CLIPS_PER_WORD, so the next sweep looks for another line.
 Nothing moves in the ledger because a clip was shown; taps and marks work
 exactly as in the player.
 
@@ -327,7 +330,10 @@ def plan_targets(cfg, conn, coverage, watched, has_video):
     occurrences in episodes whose video can be read, easiest line first (the
     fewest other unknown words), one per episode, skipping what was tried."""
     words = target_words(cfg, conn)
-    state = load_targets(cfg)
+    bad = flagged(conn)
+    # a thumbed-down clip no longer counts as one of its word's clips
+    state = {w: {**st, "clips": [c for c in st.get("clips", []) if c not in bad]}
+             for w, st in load_targets(cfg).items()}
     words = [w for w in words
              if len(state.get(w, {}).get("clips", [])) < TARGET_CLIPS_PER_WORD]
     plan = {}
@@ -444,6 +450,20 @@ def shown_log(conn):
     return out
 
 
+def flagged(conn):
+    """Clip ids the user thumbed down (the phone's 👎): out of the rotation
+    for good. The files stay — a pick's clip that vanished would be re-cut."""
+    out = set()
+    for r in conn.execute("SELECT data FROM behavior_events WHERE kind = 'clip_flag'"):
+        try:
+            cid = json.loads(r["data"]).get("clip")
+        except ValueError:
+            continue
+        if cid:
+            out.add(cid)
+    return out
+
+
 def known_since(conn, lemmas):
     """{lemma: ISO ts it last turned known} from the status log."""
     out = {}
@@ -536,8 +556,9 @@ def servable(cfg, conn, now=None, snap=None):
     known = snap["known"] - snap["unknown"]
     coverage = lc.load_coverage(conn)
     watched = {r["id"] for r in conn.execute("SELECT id FROM episodes WHERE watched = 1")}
+    bad = flagged(conn)
     index = [e for e in load_index(cfg)
-             if heard(coverage, watched, e["episode_id"], e["at"])]
+             if e["id"] not in bad and heard(coverage, watched, e["episode_id"], e["at"])]
     shown = shown_log(conn)
     by_word = {}   # lemma → every showing of any of its clips
     for e in index:
@@ -621,7 +642,7 @@ def status(cfg, conn):
     index = load_index(cfg)
     ok = servable(cfg, conn)
     size = sum(p.stat().st_size for p in clips_root(cfg).glob("*/*.mp4")) if clips_root(cfg).exists() else 0
-    return {"cut": len(index), "servable": len(ok),
+    return {"cut": len(index), "servable": len(ok), "flagged": len(flagged(conn)),
             "learn": sum(1 for e in ok if e["phase"] == "learn"),
             "fade_due": sum(1 for e in ok if e["phase"] == "fade"),
             "listed_words_with_clips": sum(1 for v in load_targets(cfg).values() if v.get("clips")),

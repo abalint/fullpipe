@@ -30,7 +30,6 @@ from tools._staging import downloads_dir, episode_dir, video_file  # noqa: E402
 from tools.acquire import acquire  # noqa: E402
 from tools.coverage import run_coverage  # noqa: E402
 from tools.manga import acquire_manga, is_manga_source  # noqa: E402
-from tools.pages import acquire_page, is_page_source  # noqa: E402
 
 VIDEO_EXTS = {".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".ts"}
 
@@ -121,27 +120,6 @@ def stage_video(cfg, source, record, log=lambda m: None):
     return normalize_video(src, dest, cap=max_height(resolution), log=log)
 
 
-def process_page_job(cfg, conn, job, log=print):
-    """Stage 1 for a page job: fetch + parse + coverage — no media, no ASR.
-    Pages skip curation (there is no Stage 2 to wait for), so the terminal
-    state is `staged`: readable on the phone the moment coverage lands. The
-    /immerse page pass can still enrich the popup later (curate.json defs)."""
-    job_id = job["id"]
-    try:
-        q.set_state(conn, job_id, "downloading")
-        record = acquire_page(job["source"], cfg,
-                              log=lambda m: q.set_progress(conn, job_id, str(m)))
-        episode_id = record["episode"]["id"]
-        title = record["episode"].get("title")
-        q.set_state(conn, job_id, "tokenizing", episode_id=episode_id, title=title)
-        run_coverage(cfg, episode_id)
-        q.set_state(conn, job_id, "staged", episode_id=episode_id, title=title)
-        log(f"  [{job_id}] staged (page)")
-    except Exception as e:
-        q.set_state(conn, job_id, "failed", error=str(e)[:500])
-        log(f"  [{job_id}] FAILED: {e}")
-
-
 def process_manga_job(cfg, conn, job, log=print):
     """Stage 1 for a manga volume (tools.manga): OCR on the desktop GPU +
     pull the pages (`downloading`, narrated page by page), then coverage
@@ -167,8 +145,6 @@ def process_manga_job(cfg, conn, job, log=print):
 def process_job(cfg, conn, job, log=print):
     """Run Stage 1 for one job. State transitions + artifacts; raises nothing
     (failures land in state='failed' with the error on the job)."""
-    if is_page_source(job["source"]):
-        return process_page_job(cfg, conn, job, log=log)
     if is_manga_source(job["source"]):
         return process_manga_job(cfg, conn, job, log=log)
     job_id = job["id"]
@@ -251,8 +227,7 @@ def drain(cfg, conn, sources=(), log=print):
         process_job(cfg, conn, job, log=log)
         final = q.get_job(conn, job["id"])
         state = final["state"] if final else "failed"
-        # pages land straight on `staged` (no Stage 2) — that's their success
-        ok = state == "prepared" or (state == "staged" and final["kind"] == "page")
+        ok = state == "prepared"
         summary["prepared" if ok else "failed"].append(job["id"])
     scan_stage2(cfg, conn, log=log)
     return summary

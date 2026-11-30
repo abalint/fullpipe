@@ -20,6 +20,16 @@ app, in Japanese, chosen for them, and measured by the existing ledger.
 - **The point is Japanese, and a normal adult life inside it.** The user
   must not lose information they need by leaving English.
 
+**The front page is everything, not a newspaper** (user, 2026-11-29). It
+is where the user reads the internet: current events, pop culture, what
+people are just talking about, comic books, game news — drawn from X (via
+Yahoo!リアルタイム and Togetter), 5ch, the Japanese blogs, Hacker News, the
+press. Reddit is dropped for good (user, 2026-11-29). The talk desks are
+judged by "are people talking about it?", harvested every run, and the
+edition is ordered mixed across desks rather than news-first. The
+standalone 5ch thread reader is gone; a thread worth reading is an item
+on the page. Details: `skills/newsroom/DESKS.md`.
+
 ## Desks
 
 The things the user currently leaves Japanese for. Each desk is a brief

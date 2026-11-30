@@ -28,7 +28,21 @@ starts failing rather than trusting this file. Volumes are rough.
 (Elden Ring PC) · Steam `krsw/steam` (Steam Deck / UMPC thread) · ハード・業界
 `krsw/ghard` · AI `krsw/ai` · 数学 `rio2016/math`.
 
-**Blocked:** X itself (login wall). NHK NEWS WEB EASY text (401, token behind
+Added 2026-11-29 (each fetched once, 200 with real items):
+はてな匿名ダイアリー `https://anond.hatelabo.jp/rss` (newest posts, unfiltered —
+はてブ hot entries say which ones are going round) · note 注目
+`https://note.com/rss` · アニメ！アニメ！ `https://animeanime.jp/rss/index.rdf`
+(anime / manga news) · Lobsters `https://lobste.rs/rss` (English tech talk).
+Not readable the same day: ナタリー (405 on pages and feeds), オリコン RSS (410),
+ニコニコ大百科 feed (403).
+
+**Reddit** (re-tested 2026-11-29): `www.reddit.com/*.json` 403, `.rss` 404,
+`old.reddit.com/*.json` answers 200 with an HTML block page, robots.txt
+disallows everything, and the Claude in Chrome extension refuses the site
+too. Dropped for good (user, 2026-11-29) — not a source, do not revisit.
+
+**Blocked:** X itself (login wall) — read it through Yahoo!リアルタイム検索,
+Togetter and twittrend above. NHK NEWS WEB EASY text (401, token behind
 a consent screen). Full NHK article bodies (lead only without consent). The
 old NHK RSS at `www3.nhk.or.jp/rss/news/` answers 200 but froze 2026-08-08.
 

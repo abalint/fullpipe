@@ -1,6 +1,6 @@
 ---
 name: newsroom
-description: Builds the day's Japanese front page for the fullPipe Immersion Workstation — the user's news, local information, AI / science, pop culture and game communities, all in Japanese, read on the phone's News tab and measured by the ledger. One `/newsroom` run harvests the verified sources, decides what matters, and YOU (this session and its subagents — no cloud LLM) write each article in Japanese against the user's known words, have a second agent check every claim against the sources, and publish the edition with `tools.news`. Native Japanese pieces pass through unedited with a one-line note. Runs unattended with no questions. `/newsroom` builds today's edition; `/newsroom <desk>` builds one desk; `/newsroom status` prints the latest edition. Use for "/newsroom", "build today's front page", "write the news", "what's in today's edition", "run the newsroom".
+description: Builds the day's Japanese front page for the fullPipe Immersion Workstation — everything the user reads on the internet — current events, local information, AI / science, pop culture, what people are talking about (X, 5ch, the Japanese blogs, Hacker News), comic books and game communities — all in Japanese, read on the phone's News tab and measured by the ledger. One `/newsroom` run harvests the verified sources, decides what matters, and YOU (this session and its subagents — no cloud LLM) write each article in Japanese against the user's known words, have a second agent check every claim against the sources, and publish the edition with `tools.news`. Native Japanese pieces pass through unedited with a one-line note. Runs unattended with no questions. `/newsroom` builds today's edition; `/newsroom <desk>` builds one desk; `/newsroom status` prints the latest edition. Use for "/newsroom", "build today's front page", "write the news", "what's in today's edition", "run the newsroom".
 ---
 
 # /newsroom — the day's front page, in Japanese
@@ -32,7 +32,16 @@ how to say it, whether it is true to its sources — is yours.**
 - **Never ask the user anything.** This runs while they sleep. When
   something is blocked, skip it, say so in the status line, carry on.
 - **Do not work around a block.** A source that answers 403, a login wall
-  or a consent screen is skipped. Reddit and X are closed; do not try them.
+  or a consent screen is skipped. X and Reddit are closed to a direct
+  request. X is read only through the Claude in Chrome tools, in the
+  user's designated browser, when this session has them (DESKS.md, top —
+  the lead reads, read-only); otherwise through Yahoo!リアルタイム検索 and
+  Togetter. Reddit is not read at all: the Chrome extension refuses the
+  site too (tested 2026-11-29).
+- **The page is everything, not a newspaper** (DESKS.md, top). The talk
+  desks — buzz, culture, comics, games — are harvested on every run from
+  where people are talking, and are never the part that gets dropped when
+  a run is short.
 - Fetch politely: a browser-like User-Agent, a handful of requests per
   site, one second apart. No personal details in any request.
 - Nothing here is voiced. No ElevenLabs. No Anki cards. No English prose in
@@ -74,6 +83,9 @@ Decide per desk what is worth the user's time, following that desk's brief.
 - **Coverage desks (local, issues, AI, science) are not ranked by taste.**
   The test is "would an informed adult in Denver / someone following AI
   want to have known this?" — not "will they enjoy it".
+- **Talk desks (buzz-jp, buzz-us, culture, comics, games) are judged by
+  "are people talking about it?"** A thread, a post going round, a trailer,
+  an argument about a patch all qualify without a news event behind them.
 - **The Japan zeitgeist desk is filled taste-blind.** Whatever Japan is
   actually reading and arguing about today, whether or not it matches
   anything the user has liked.
@@ -173,9 +185,15 @@ $PY -m tools.news add ARTICLE.json          # per article; re-adding the same ke
 $PY -m tools.news status "$DAY" "…"         # last
 ```
 
-`rank` orders the edition (urgent items are always first): local and
-issues lead, then AI and science, then the zeitgeist desks, pop culture,
-communities. Give each article a stable `key` (lowercase, hyphens).
+`rank` orders the edition (urgent items are always first). **The page is
+mixed, not news-first**: the writers' rank ranges only order items inside
+a desk (lowest = that desk's lead). `tools.news` deals the desks out in
+turn — each desk's best remaining item, round after round (local, buzz-jp,
+games, us, culture, ai, comics, japan, buzz-us, science, world, issues) —
+so the first screen spans the whole page and nobody scrolls past thirty
+news items to reach the first thing about a game. So rank honestly inside
+the desk: the item given the desk's lowest rank is the one that appears
+near the top. Give each article a stable `key` (lowercase, hyphens).
 
 ## Step 6.5 — proof the readings and word units
 
@@ -242,7 +260,8 @@ agents verify. Group the desks to fit the day — on a normal 24-hour window:
 | b | us (30–35), world (36–39) |
 | c | japan (40–49), buzz-jp (70–79) |
 | d | ai (50–59), science (60–69) |
-| e | buzz-us (80–84), culture (85–89), games (90–99) |
+| e | buzz-us (80–84), culture (85–89) |
+| f | games (90–94), comics (95–99) |
 
 A short window (a second run the same day) needs three writers or fewer.
 

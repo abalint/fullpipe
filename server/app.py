@@ -39,6 +39,7 @@ from tools import series as series_tool
 from tools import manga as manga_tool  # noqa: E402
 from tools import ambience as ambience_tool  # noqa: E402
 from tools import news as news_tool  # noqa: E402
+from tools.pages import is_page_source  # noqa: E402
 from tools._staging import (  # noqa: E402
     downloads_dir, episode_dir, load_coverage, load_transcript, read_json, video_file)
 from tools.render import build_prep_data  # noqa: E402
@@ -285,6 +286,10 @@ def create_app(cfg, start_worker=True):
         source = (body.get("source") or "").strip()
         if not source:
             raise HTTPException(422, "missing source")
+        if is_page_source(source):
+            # the standalone thread reader is gone (2026-11-29): 5ch reaches
+            # the phone through the news view
+            raise HTTPException(422, "5ch threads are not queued any more — they come through the news")
         job, created = q.enqueue(queue_conn(), source)
         return {**job, "created": created}
 
@@ -563,16 +568,6 @@ def create_app(cfg, start_worker=True):
         curate_path = episode_dir(cfg, episode_id) / "curate.json"
         curate = read_json(curate_path) if curate_path.exists() else None
         return build_prep_data(transcript, coverage, curate)
-
-    @app.get("/page/{episode_id}", dependencies=[Depends(auth)])
-    def get_page(episode_id: str):
-        """The reader's post structure for a page job (tools.pages): per post
-        n/name/date/uid/replies_to plus lines as runs of sentence idxs into
-        /transcript — the phone joins the two to render tappable posts."""
-        path = episode_dir(cfg, episode_id) / "page.json"
-        if not path.exists():
-            raise HTTPException(404, f"no staged page for {episode_id}")
-        return read_json(path)
 
     @app.get("/frontpage", dependencies=[Depends(auth)])
     def get_frontpage(date: str | None = None):
@@ -1386,7 +1381,7 @@ def create_app(cfg, start_worker=True):
         raw material for learning what the user reaches for."""
         kind = (body.get("kind") or "").strip()
         ep = (body.get("episode_id") or "").strip()
-        if kind not in ("choice", "skip", "clip"):
+        if kind not in ("choice", "skip", "clip", "clip_flag"):
             raise HTTPException(422, f"unknown event kind: {kind!r}")
         if not ep:
             raise HTTPException(422, "missing episode_id")
@@ -1397,6 +1392,14 @@ def create_app(cfg, start_worker=True):
                 raise HTTPException(422, "missing clip")
             data = {k: body.get(k) for k in ("clip", "secs", "loops", "dur")}
             data["opened"] = bool(body.get("opened"))
+        elif kind == "clip_flag":
+            # the Clips feed's 👎: this clip is no good — out of the rotation
+            # for good (tools.clips.flagged); its ★ / should-know words get
+            # another line on the next sweep
+            if not body.get("clip"):
+                raise HTTPException(422, "missing clip")
+            data = {"clip": body["clip"]}
+            clip_wake.set()
         elif kind == "skip":
             # the player's skip button: {fraction, secs, to, series}
             data = {k: body.get(k) for k in ("fraction", "secs", "to")}

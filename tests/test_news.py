@@ -194,6 +194,17 @@ class TestStaging(ServerTestBase):
         ids = [it["id"] for it in N.load_edition(self.cfg, "2026-11-28")["items"]]
         self.assertEqual(ids, ["news_20261128_u", "news_20261128_a", "news_20261128_b"])
 
+    def test_edition_deals_the_desks_out_in_turn(self):
+        rows = [dict(desk=d, rank=r, id=f"{d}{r}") for d, r in
+                [("japan", 40), ("japan", 41), ("local", 5), ("local", 6), ("local", 7),
+                 ("games", 90), ("comics", 95), ("zzz", 1)]]
+        rows.append(dict(desk="japan", rank=99, id="alert", urgent=True))
+        self.assertEqual([r["id"] for r in N._order(rows)], [
+            "alert",                                       # urgent first
+            "local5", "games90", "comics95", "japan40",    # one per desk, in rotation
+            "zzz1",                                        # an unlisted desk after them
+            "local6", "japan41", "local7"])
+
     def test_check_reports_without_staging_or_recording(self):
         out = N.check(article(), self.cfg)
         self.assertEqual(out["id"], EP)

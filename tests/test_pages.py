@@ -1,19 +1,15 @@
-"""Pages tests: 5ch URL parsing, thread HTML → posts, the page Stage-1 path
-(fetch mocked, coverage real), and the page-aware server routes. Fixture
+"""5ch thread helper (tools.pages — the newsroom's reader): URL parsing,
+thread HTML → posts, and the server refusing a thread URL at enqueue. Fixture
 markup mirrors the live classic read.cgi structure (asahi.5ch.io, 2026-08)."""
 
 import sys
 import unittest
-import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ledger import ledgerctl as lc
 from server import jobqueue as q
-from server.worker import process_job
 from tools import pages as PG
-from tools._staging import episode_dir, read_json
 from tests.test_server import ServerTestBase
 
 URL = "https://itest.5ch.io/asahi/test/read.cgi/newsplus/1787045314"
@@ -98,97 +94,17 @@ class TestParseThread(unittest.TestCase):
                          ["ｷﾀ━━━━(ﾟ∀ﾟ)━━━━!!"])
 
 
-class TestPageStage1(ServerTestBase):
-    """acquire_page + real coverage over the fixture thread, via the worker."""
+class TestThreadsAreNotQueued(ServerTestBase):
+    """The standalone thread reader is gone: 5ch comes through the news."""
 
-    def setUp(self):
-        super().setUp()
-        # real run_coverage → materialize_known (ledger-only; no Anki involved)
-
-    def run_page_job(self):
-        conn = q.open_queue(queue_db_path_for(self.cfg))
-        job, created = q.enqueue(conn, URL)
-        self.assertTrue(created)
-        with unittest.mock.patch.object(PG, "fetch_thread",
-                                        return_value=THREAD_HTML):
-            process_job(self.cfg, conn, job, log=lambda m: None)
-        return conn, q.get_job(conn, job["id"])
-
-    def test_worker_page_path_lands_staged(self):
-        conn, job = self.run_page_job()
-        self.assertEqual(job["state"], "staged", job.get("error"))
-        self.assertEqual(job["kind"], "page")
-        self.assertEqual(job["episode_id"], PAGE_EP)
-        self.assertEqual(job["title"], "【テスト】犬が公園で走る  [記者★]")
-
-        ep_dir = episode_dir(self.cfg, PAGE_EP)
-        transcript = read_json(ep_dir / "transcript.json")
-        coverage = read_json(ep_dir / "coverage.json")
-        page = read_json(ep_dir / "page.json")
-
-        # page lines index into the transcript's sentence track
-        self.assertEqual(transcript["episode"]["kind"], "page")
-        texts = [s["text"] for s in transcript["sentences"]]
-        self.assertIn("犬が走る。", texts)
-        p1 = page["posts"][0]
-        self.assertEqual(p1["lines"][0],
-                         [texts.index("犬が走る。"), texts.index("公園へ行く。")])
-        self.assertEqual(p1["lines"][1], [])  # blank line preserved as empty run
-        self.assertEqual(len(coverage["sentences"]), len(texts))
-
-        # exposures recorded with the page kind (inert until read)
-        lconn = lc.open_db(self.cfg["ledger_db"])
-        row = lconn.execute("SELECT kind, watched FROM episodes WHERE id=?",
-                            (PAGE_EP,)).fetchone()
-        self.assertEqual((row["kind"], row["watched"]), ("page", 0))
-
-    def test_page_routes_taps_and_read(self):
-        self.run_page_job()
-
-        # GET /page serves the reader structure
-        r = self.client.get(f"/page/{PAGE_EP}", headers=self.auth)
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json()["post_count"], 2)
+    def test_enqueue_refuses_a_thread_url(self):
+        r = self.client.post("/jobs", headers=self.auth, json={"source": URL})
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertIn("news", r.json()["detail"])
+        self.assertEqual(self.client.get("/jobs", headers=self.auth).json(), [])
         self.assertEqual(
-            self.client.get("/page/yt_nope", headers=self.auth).status_code, 404)
+            self.client.get(f"/page/{PAGE_EP}", headers=self.auth).status_code, 404)
 
-        # jobs list carries kind so the app can split the tabs
-        jobs = self.client.get("/jobs", headers=self.auth).json()
-        self.assertEqual(jobs[0]["kind"], "page")
-
-        # taps: ledger evidence lands, but no card selection, no state change
-        r = self.client.post("/taps", headers=self.auth, json={
-            "episode_id": PAGE_EP, "batch_id": "b1",
-            "taps": [["公園", "k"], ["猫", "h"]]})
-        self.assertEqual(r.status_code, 200)
-        body = r.json()
-        self.assertTrue(body["page"])
-        self.assertIsNone(body["cards_selected"])
-        self.assertEqual(self.client.get(f"/jobs/{PAGE_EP}", headers=self.auth)
-                         .json()["state"], "staged")
-
-        # finished reading: exposures activate, cards skipped even if asked for
-        r = self.client.post(f"/watched/{PAGE_EP}", headers=self.auth,
-                             json={"cards": True})
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json()["cards"]["note"], "page — no cards")
-        self.join_closeout(PAGE_EP)
-        self.assertEqual(self.client.get(f"/jobs/{PAGE_EP}", headers=self.auth)
-                         .json()["state"], "watched")
-        lconn = lc.open_db(self.cfg["ledger_db"])
-        self.assertEqual(lconn.execute(
-            "SELECT watched FROM episodes WHERE id=?", (PAGE_EP,)).fetchone()[0], 1)
-
-        # throwaway: delete removes the files, keeps the read evidence
-        r = self.client.delete(f"/jobs/{PAGE_EP}", headers=self.auth)
-        self.assertEqual(r.status_code, 200)
-        self.assertFalse(episode_dir(self.cfg, PAGE_EP).exists())
-        self.assertIsNotNone(lconn.execute(
-            "SELECT id FROM episodes WHERE id=?", (PAGE_EP,)).fetchone())
-
-
-def queue_db_path_for(cfg):
-    return str(Path(cfg["work_dir"]) / "queue.db")
 
 
 if __name__ == "__main__":

@@ -266,10 +266,31 @@ def latest_edition_date(cfg):
     return dates[-1] if dates else None
 
 
+# The page is everything, not a newspaper (NEWSROOM.md): desks are dealt out
+# in turn so the first screen spans the whole page. Coverage and talk desks
+# alternate; a desk not listed takes its turn after these, in name order.
+DESK_ROTATION = ("local", "buzz-jp", "games", "us", "culture", "ai", "comics",
+                 "japan", "buzz-us", "science", "world", "issues")
+
+
 def _order(items):
-    """Urgent first, then the skill's rank, then the order they were added."""
-    return sorted(items, key=lambda it: (not it.get("urgent"), it.get("rank", 1000),
-                                         it.get("added_at") or ""))
+    """Urgent first (by rank). Then the desks in rotation, one item each per
+    round — every desk's own items in the skill's rank order, then the order
+    they were added — so no desk waits behind all of another."""
+    def key(it):
+        return (it.get("rank", 1000), it.get("added_at") or "")
+    urgent = sorted((it for it in items if it.get("urgent")), key=key)
+    by_desk = {}
+    for it in sorted((it for it in items if not it.get("urgent")), key=key):
+        by_desk.setdefault(it.get("desk") or "", []).append(it)
+    desks = [d for d in DESK_ROTATION if d in by_desk]
+    desks += sorted(d for d in by_desk if d not in DESK_ROTATION)
+    out = list(urgent)
+    while any(by_desk[d] for d in desks):
+        for d in desks:
+            if by_desk[d]:
+                out.append(by_desk[d].pop(0))
+    return out
 
 
 def add(article, cfg, log=print):
