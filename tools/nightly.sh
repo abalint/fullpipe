@@ -33,7 +33,10 @@ DENY=(
   "Bash(rm -rf $HOME/immersion*)" "Bash(rm -rf ~/immersion*)"
   "Bash(*rm *-r* /Volumes/*)" "Bash(mv /Volumes/library*)"
 )
-CMD=(claude -p "/nightly" --permission-mode auto
+# --chrome: a headless (-p) run is not given the Claude in Chrome tools
+# unless asked, even with them on by default for interactive sessions —
+# without it the newsroom's X lane falls back to Yahoo!リアルタイム/Togetter.
+CMD=(claude -p "/nightly" --chrome --permission-mode auto
      --disallowedTools "${DENY[@]}"
      --output-format stream-json --verbose)
 

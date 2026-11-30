@@ -292,6 +292,17 @@ the player's close-out) carries a 👎 / 👍 pair — tap the side you're on to
 toggle single ⇄ double, tap the other side to switch — stored as one thumbs
 verdict for the whole set (`POST /series/{slug}/rating`, ledger
 `series_taste`). Nothing clears it from the phone; the verdict only moves.
+**The end card asks too (2026-11-30):** when a video ends, the up-next overlay
+leads with the same 👎 / 👍 pair (the set's verdict for a series episode, the
+video's for anything else) above "up next"; it drives the rating block under
+the video rather than keeping its own state, a tap holds the autoplay
+countdown at ≥ 5 s so the second tap fits, and the card now also shows when
+nothing is next (thumbs + close).
+**Thumbs only (2026-11-30):** the survey UI is gone — a standalone video's
+rating block (queue row, under the player, end card) is the 👎 / 👍 pair and
+nothing else; the phone sends `rating` with empty `tags` / `axes`, no
+`follow`, no `note`. The endpoint and the ledger are unchanged, so older
+survey answers still read back (SURVEY.md).
 
 **Retention is tiered so a rewatch never costs the derived data:**
 
@@ -351,7 +362,16 @@ season (`fp.series.*` in localStorage; a season with no remembered state
 opens iff it is the current one). When an
 episode ends the player shows an **up next** card and — if the next episode is
 downloaded and Settings → Playback → Autoplay is on — rolls into it after an
-8 s countdown. Watched follows from play time (`POST /viewtime`), no tap.
+8 s countdown, and the video it lands on starts by itself. Watched follows
+from play time (`POST /viewtime`), no tap. The roll-on follows what is being
+done (2026-11-30, `upnext.ts`): while **watching** it never lands on audio
+content — a `format` of podcast / radio / audio-drama / audio-only, or
+anything last followed in the player's 🎧 audio mode (`fp.audio.heard`;
+playing it on screen again makes it a video again); while **listening**
+(audio mode) everything is eligible, audio content first. Audio mode hands
+the native service the whole roll-on chain as a `watch` playlist, which plays
+through once and stops (only the Listen tab's queue loops); the player
+follows the service to each next episode.
 
 ## The Android client
 

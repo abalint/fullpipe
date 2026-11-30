@@ -14,6 +14,14 @@
 > /series/{slug}/rating` → ledger `series_taste`); series episodes carry no
 > per-episode star, axes, chips, follow or note.
 
+> **Retired from the phone (2026-11-30):** the app no longer asks any of this.
+> A standalone video gets the same 👎 / 👍 pair a series does (stored as the
+> overall rating: 👎👎 1 · 👎 2 · 👍 4 · 👍👍 5) and nothing else — no axes,
+> chips, note or channel-follow control. The backend still accepts and reads
+> the survey fields, and everything answered before this date stays in
+> `taste_events` / `channels.follow_state`; new reviews simply carry a rating
+> only. `ledgerctl set-follow` remains the way to block or boost a channel.
+
 Expansion of the taste-capture step (mobile Step 4: *mark watched → rate → tag*)
 from a single 1–5 star into a multi-axis survey, and the rules for converting
 those answers into signals the `/recommend` judge can use.

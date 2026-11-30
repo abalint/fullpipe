@@ -141,6 +141,11 @@ the pass summary what you saw and what you changed because of it.
 
 Build a working model of the taste from:
 
+- **Since 2026-11-30 the phone collects thumbs only** (rating 1/2/4/5 =
+  👎👎/👎/👍/👍👍): reviews from that date have empty `axes`, `tags` and `note`,
+  and `follow_state` no longer changes from the phone. That absence is not a
+  signal — read the axes/chips/notes below as history where they exist, and
+  lean on the thumb plus watch behaviour everywhere else.
 - **rated[]** — the post-watch survey per episode (SURVEY.md): `{title, channel,
   rating, tags[], genre, format, topics[], axes{}, axis_valid{}, difficulty,
   taste_valid, adjusted_enjoyment, follow, note}`, best first. How to read it:

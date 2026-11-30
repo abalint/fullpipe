@@ -45,6 +45,9 @@ too. Dropped for good (user, 2026-11-29) — not a source, do not revisit.
 Togetter and twittrend above. NHK NEWS WEB EASY text (401, token behind
 a consent screen). Full NHK article bodies (lead only without consent). The
 old NHK RSS at `www3.nhk.or.jp/rss/news/` answers 200 but froze 2026-08-08.
+Yahoo!ニュース has no NHK media feed (`rss/media/nhknews/all.xml` and
+`rss/media/nhk/all.xml` are 404, 2026-11-30) — NHK is read from its own RSS
+above.
 
 ### Text with a full body (native pass-through candidates)
 
@@ -199,6 +202,12 @@ at `https://text.npr.org/<story-id>`). Feed + readable page: BBC US & Canada
 `https://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml`. Summary only:
 The Hill `https://thehill.com/feed/`. Blocked: AP, Reuters, PBS NewsHour.
 
+Checked 2026-11-30: the 403s on 9News (Akamai), and on The Hill and KDVR
+(same owner) article pages are deliberate bot blocks — feed only, never the
+pages. The Hill and KDVR feeds also answer 429 "too many requests" after
+about three requests in a minute from one address, and stay that way for
+minutes: fetch each feed once per run, from one agent.
+
 ### AI
 
 | Source | Endpoint | Notes |
@@ -206,7 +215,7 @@ The Hill `https://thehill.com/feed/`. Blocked: AP, Reuters, PBS NewsHour.
 | Hacker News | `https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=N`; comments `https://hn.algolia.com/api/v1/items/<id>` | front page with scores, and full comment trees — the one open English discussion source |
 | arXiv | `https://export.arxiv.org/api/query?search_query=cat:cs.AI&sortBy=submittedDate&sortOrder=descending&max_results=N` (also cs.LG, cs.CL, math.*) | title + abstract. The RSS is empty at weekends; use the API |
 | Hugging Face papers | `https://huggingface.co/api/daily_papers?limit=N` | the day's curated papers |
-| Lab blogs | OpenAI `https://openai.com/news/rss.xml` · DeepMind `https://deepmind.google/blog/rss.xml` · Google AI `https://blog.google/technology/ai/rss/` · Google Research `https://research.google/blog/rss/` · Hugging Face `https://huggingface.co/blog/feed.xml` · Anthropic `https://www.anthropic.com/news` (HTML list, no RSS) | summaries; article pages readable. Meta AI blog blocked |
+| Lab blogs | OpenAI `https://openai.com/news/rss.xml` · DeepMind `https://deepmind.google/blog/rss.xml` · Google AI `https://blog.google/technology/ai/rss/` · Google Research `https://research.google/blog/rss/` · Hugging Face `https://huggingface.co/blog/feed.xml` · Anthropic `https://www.anthropic.com/news` (HTML list, no RSS) | summaries; article pages readable. Meta AI blog blocked. The DeepMind feed arrives gzip-encoded under a browser User-Agent — fetch with `curl --compressed` (2026-11-30) |
 | Newsletters, full text | Import AI `https://importai.substack.com/feed` (Mondays) · `https://thezvi.substack.com/feed` · `https://www.latent.space/feed` · `https://simonwillison.net/atom/everything/` · MIT Tech Review AI `https://www.technologyreview.com/topic/artificial-intelligence/feed` | |
 
 ### Maths and science
