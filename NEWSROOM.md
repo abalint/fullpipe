@@ -140,23 +140,27 @@ is decided.
 ### The nightly run, as built (2026-11-29)
 
 - **One entry point:** the `/nightly` skill (`skills/nightly/`) — video
-  top-up via `/recommend` end to end, the edition via `/newsroom`, clips,
-  status line, `~/immersion/nightly/log.jsonl`.
-- **Started by a program, not a waiting session:** launchd
-  (`server/app.fullpipe.nightly.plist`, 01:15) runs `tools/nightly.sh`,
-  which starts the sync server if it is down, runs one headless
+  top-up via `/recommend` end to end, the edition via `/newsroom`, news
+  clips, the Clips feed's cuts for the newly staged videos
+  (`tools.clips sweep`), status line, `~/immersion/nightly/log.jsonl`.
+- **Started by a program, not a waiting session:** the sync server's own
+  clock (`server/nightly.py`; config `nightly: {enabled, at, catch_up_hours}`,
+  default 22:00) runs `tools/nightly.sh` once a day, detached, so a server
+  restart does not end the night. A time missed while the Mac slept is
+  caught up for up to 8 hours. `GET /nightly` reports it, `POST /nightly/run`
+  starts one now. (The launchd plist is only for a machine where the server
+  is not kept running — never both.) The script starts the sync server if it is down, runs one headless
   `claude -p "/nightly" --permission-mode auto` under `caffeinate`, and
   exits when it does. The launch denies `adb`, git writes, `sudo`,
   `launchctl` and deletions under `~/immersion` and `/Volumes` for that run
   only. A transcript of each night is `~/immersion/nightly/<day>.jsonl`.
   If the run dies with nothing published, the script writes the edition's
   status line itself.
-- **Not installed yet.** Waiting on the two things only the user can do —
-  Full Disk Access for `/bin/zsh` (launchd cannot read `~/Documents`
-  otherwise; the backup job's exit 126 is this) and the nightly wake
-  (`sudo pmset repeat wakeorpoweron MTWRFSU 01:10:00`) — and on one
-  supervised test of a full headless run (a skill was confirmed to run
-  headless; a whole night with background subagents has not been).
+- **Never run for a whole night yet.** A skill was confirmed to run
+  headless; a full night with background subagents has not been watched.
+  The server's clock needs no Full Disk Access grant (the hand-started
+  server already reads `~/Documents`). A sleeping Mac runs late, on wake,
+  unless it is woken: `sudo pmset repeat wakeorpoweron MTWRFSU 21:55:00`.
 - Writer and checker briefs are files (`skills/newsroom/WRITER_BRIEF.md`,
   `CHECKER_BRIEF.md`); a `world` desk was added.
 

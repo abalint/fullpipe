@@ -1,14 +1,16 @@
 #!/bin/zsh
 # nightly.sh — start the night run and exit when it is done.
 #
-# launchd runs this once a night (server/app.fullpipe.nightly.plist). It is
+# The sync server's clock (server/nightly.py) runs this once a night; the
+# launchd plist (server/app.fullpipe.nightly.plist) is the alternative for a
+# machine where the server is not kept running — use one, not both. It is
 # a plain program, not a waiting session: it makes sure the sync server is
 # up, starts one headless Claude Code run of the /nightly skill, keeps the
 # Mac awake for exactly as long as that run lasts, and leaves a transcript
 # under ~/immersion/nightly/. If the run dies before publishing anything,
 # it writes the edition's status line itself so the phone shows why.
 #
-#   tools/nightly.sh            run now (what launchd calls)
+#   tools/nightly.sh            run now (what the server's clock calls)
 #   tools/nightly.sh --dry      print what would run, start nothing
 
 set -u
@@ -66,7 +68,7 @@ if ! curl -s -m 5 "$SERVER/health" >/dev/null 2>&1; then
 fi
 
 print -r -- "$(date +%FT%T) start $DAY" >> "$OUT/launcher.log"
-caffeinate -i -s "${CMD[@]}" > "$OUT/$DAY.jsonl" 2> "$OUT/$DAY.err"
+caffeinate -i -s "${CMD[@]}" >> "$OUT/$DAY.jsonl" 2>> "$OUT/$DAY.err"
 rc=$?
 print -r -- "$(date +%FT%T) end $DAY rc=$rc" >> "$OUT/launcher.log"
 

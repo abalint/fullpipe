@@ -14,6 +14,12 @@
     "token": "",
     "video_resolution": "480p"
   },
+  "nightly": {
+    "_comment": "the night run (skills/nightly): the sync server starts tools/nightly.sh once a day at `at` (America/Denver); a slot missed while asleep is caught up for catch_up_hours. enabled false = start it some other way (launchd plist).",
+    "enabled": true,
+    "at": "22:00",
+    "catch_up_hours": 8
+  },
   "known_words": {
     "interval_threshold": 21,
     "cache_hours": 6,

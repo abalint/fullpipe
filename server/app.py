@@ -191,6 +191,12 @@ def create_app(cfg, start_worker=True):
             if cfg.get("clips", {}).get("enabled", True):
                 threading.Thread(target=app.state.clip_loop,
                                  name="clip-sweep", daemon=True).start()
+            # the night run's clock (server.nightly): tools/nightly.sh once a
+            # day — a running server is all the night needs
+            from server import nightly
+            if nightly.settings(cfg)["enabled"]:
+                threading.Thread(target=nightly.loop, args=(cfg,),
+                                 name="nightly-clock", daemon=True).start()
         yield
         if worker:
             worker.stop()
@@ -252,6 +258,25 @@ def create_app(cfg, start_worker=True):
     @app.get("/health")
     def health():
         return {"ok": True}
+
+    # --- the night run (server.nightly: the clock that starts tools/nightly.sh)
+
+    @app.get("/nightly", dependencies=[Depends(auth)])
+    def get_nightly():
+        """`{enabled, at, running, due, next, last}` — `last` is the
+        launcher log's last line."""
+        from server import nightly
+        return nightly.status(cfg)
+
+    @app.post("/nightly/run", dependencies=[Depends(auth)])
+    def post_nightly_run():
+        """Start the night run now (a second run on a day that already has
+        an edition is a short top-up — the skill decides). 409 while one is
+        going."""
+        from server import nightly
+        if not nightly.launch(cfg):
+            raise HTTPException(409, "a night run is already going")
+        return nightly.status(cfg)
 
     # --- queue -----------------------------------------------------------------
 
@@ -1422,11 +1447,12 @@ def create_app(cfg, start_worker=True):
                 except Exception:
                     pass
 
-    def _clip_sweep():
+    def _clip_sweep(wait=False):
         """Cut every clip that can be cut now (tools.clips — what is cut, and
-        when). Returns the number cut; 0 at once when a sweep is running."""
+        when). Returns the number cut; 0 at once when a sweep is running —
+        unless `wait`, which lets that one finish and then sweeps again."""
         from tools import clips as clips_tool
-        if not clip_lock.acquire(blocking=False):
+        if not clip_lock.acquire(blocking=wait):
             return 0
         try:
             def plan():
@@ -1518,6 +1544,14 @@ def create_app(cfg, start_worker=True):
         GET /clips/<episode_id>/<sentence_idx>.mp4."""
         from tools import clips as clips_tool
         return clips_tool.feed(cfg, ledger_conn(), limit=max(1, min(limit, 100)))
+
+    @app.post("/clips/sweep", dependencies=[Depends(auth)])
+    def post_clip_sweep():
+        """Cut everything that can be cut, now, and answer when it is done
+        (`tools.clips sweep` — the night run calls it once its videos are
+        staged, rather than leave them to the 15-minute timer). Minutes when
+        there is a lot to cut. `{cut}`."""
+        return {"cut": _clip_sweep(wait=True)}
 
     @app.get("/clips/{episode_id}/{name}")
     def get_clip_video(episode_id: str, name: str, request: Request, t: str | None = None):

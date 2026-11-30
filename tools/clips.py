@@ -40,6 +40,8 @@ Nothing moves in the ledger because a clip was shown; taps and marks work
 exactly as in the player.
 
     .venv/bin/python -m tools.clips status     # what is cut / servable
+    .venv/bin/python -m tools.clips sweep      # have the server cut everything it can, now
+    .venv/bin/python -m tools.clips uncut      # staged videos with picks still to cut
     .venv/bin/python -m tools.clips feed       # the next feed, as the phone gets it
 """
 
@@ -627,16 +629,71 @@ def status(cfg, conn):
             "mb": round(size / 1e6, 1)}
 
 
+def uncut(cfg, jobs):
+    """{episode_id: [missing, picks]} — staged standalone videos some of whose
+    picks have no clip yet. These are the ones that cannot wait: the video is
+    deleted the night after it is watched. (A pick whose line cannot be
+    placed in the transcript is never cut and stays listed.)"""
+    out = {}
+    for j in jobs:
+        ep = j.get("episode_id")
+        if (not ep or j.get("kind") != "episode" or j.get("light") or j.get("series")
+                or j.get("state") != "staged"):
+            continue
+        picks = load_picks(cfg, ep)
+        missing = sum(1 for p in picks if not all(
+            x.exists() for x in clip_paths(cfg, ep, p["sentence_idx"])))
+        if missing:
+            out[ep] = [missing, len(picks)]
+    return out
+
+
+def request_sweep(cfg, timeout=3600):
+    """Ask the running server to sweep now and wait for it (POST
+    /clips/sweep). The server does the cutting — it owns the transcripts'
+    readers and the one-sweep-at-a-time lock. Returns the number cut."""
+    import urllib.request
+    from server.app import resolve_host
+    srv = cfg.get("server") or {}
+    url = f"http://{resolve_host(srv.get('host', 'tailscale'))}:{srv.get('port', 8321)}/clips/sweep"
+    req = urllib.request.Request(url, data=b"", method="POST")
+    if srv.get("token"):
+        req.add_header("Authorization", f"Bearer {srv['token']}")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)["cut"]
+
+
+def _staged_uncut(cfg):
+    from server import jobqueue as q
+    qconn = q.open_queue(Path(cfg["work_dir"]).expanduser() / "queue.db")
+    try:
+        return uncut(cfg, q.list_jobs(qconn))
+    finally:
+        qconn.close()
+
+
 def main(argv=None):
     import argparse
     from lib_config import load_config
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("cmd", choices=("status", "feed", "reindex"))
+    ap.add_argument("cmd", choices=("status", "feed", "reindex", "sweep", "uncut"))
     args = ap.parse_args(argv)
     cfg = load_config()
     conn = lc.open_db(cfg["ledger_db"])
     if args.cmd == "status":
         print(json.dumps(status(cfg, conn), ensure_ascii=False, indent=1))
+    elif args.cmd == "uncut":
+        print(json.dumps(_staged_uncut(cfg), ensure_ascii=False))
+    elif args.cmd == "sweep":
+        try:
+            cut = request_sweep(cfg)
+        except Exception as e:
+            print(json.dumps({"error": f"server sweep failed: {str(e)[:200]}",
+                              "uncut": _staged_uncut(cfg)}, ensure_ascii=False))
+            sys.exit(1)
+        st = status(cfg, conn)
+        print(json.dumps({"cut": cut, "total": st["cut"], "servable": st["servable"],
+                          "uncut": _staged_uncut(cfg)}, ensure_ascii=False))
     elif args.cmd == "reindex":
         print(len(refresh_index(cfg)), "clips indexed")
     else:

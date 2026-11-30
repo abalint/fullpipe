@@ -129,6 +129,15 @@ class ServerClipsTest(ServerTestBase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(list(clips.shown_log(lconn)), [c["id"]])
 
+    def test_sweep_on_request(self):
+        conn = q.open_queue(queue_db_path(self.cfg))
+        self.assertEqual(clips.uncut(self.cfg, q.list_jobs(conn)), {EP: [1, 1]})
+        self.assertEqual(self.client.post("/clips/sweep").status_code, 401)
+        r = self.client.post("/clips/sweep", headers=self.auth)
+        self.assertEqual((r.status_code, r.json()), (200, {"cut": 1}))
+        self.assertEqual(self.client.post("/clips/sweep", headers=self.auth).json(), {"cut": 0})
+        self.assertEqual(clips.uncut(self.cfg, q.list_jobs(conn)), {})
+
     def test_clips_outlive_the_episode(self):
         self.app.state.clip_sweep()
         self.sitting("v1", [[0.0, 4.0]])

@@ -383,7 +383,8 @@ if best-in-class furigana/tap typography is worth a separate codebase.
   the clip fades out on widening gaps (1 · 3 · 7 · 16 · 35 · 75 days after the word turned
   known / the last showing), then retires. No grading — nothing is tested — so it is an
   expanding-interval schedule, not FSRS's memory model; a ✗ puts the word back in rotation.
-  **Cutting:** a server thread sweeps at start, every 15 min and after each watch sitting —
+  **Cutting:** a server thread sweeps at start, every 15 min, after each watch sitting, and on request
+  (`POST /clips/sweep`, `tools.clips sweep` — `/nightly` calls it once its videos are staged) —
   standalone videos get every pick cut as soon as they are curated (the video is deleted after
   the watch), series lines are cut once heard (the video stays on t7). Clips live in
   `<work_dir>/clips/<episode>/<sentence_idx>.{mp4,json}`, self-contained and outside the
