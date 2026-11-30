@@ -1573,6 +1573,29 @@ def create_app(cfg, start_worker=True):
         from tools import clips as clips_tool
         return clips_tool.feed(cfg, ledger_conn(), limit=max(1, min(limit, 100)))
 
+    @app.post("/clips/sync", dependencies=[Depends(auth)])
+    def sync_clips(body: dict):
+        """The set of clips the phone should hold (tools.clips.sync): body
+        `{have: [clip id…], limit}` — what it holds unshown, and how many it
+        keeps. Answers like GET /clips with each clip by name only (id, focus,
+        why; `due_at` on one not due yet) — POST /clips/bundles has the rest.
+        The phone fetches the files it lacks and removes the rest."""
+        from tools import clips as clips_tool
+        have = [x for x in (body.get("have") or []) if isinstance(x, str)][:2000]
+        try:
+            limit = int(body.get("limit", 100))
+        except (TypeError, ValueError):
+            limit = 100
+        return clips_tool.sync(cfg, ledger_conn(), have=have, limit=max(1, min(limit, 1000)))
+
+    @app.post("/clips/bundles", dependencies=[Depends(auth)])
+    def clip_bundles(body: dict):
+        """The feed bundles of up to 50 clips named by a sync: body
+        `{ids: [clip id…]}`, answer as GET /clips."""
+        from tools import clips as clips_tool
+        ids = [x for x in (body.get("ids") or []) if isinstance(x, str)][:50]
+        return clips_tool.bundles(cfg, ledger_conn(), ids)
+
     @app.post("/clips/sweep", dependencies=[Depends(auth)])
     def post_clip_sweep():
         """Cut everything that can be cut, now, and answer when it is done

@@ -465,8 +465,20 @@ if best-in-class furigana/tap typography is worth a separate codebase.
   episode dir, so they outlive the episode's deletion. **Recorded:** a `clip` behaviour event
   per showing (seconds held, loops, meaning opened) and one sitting with `source: "clip"` —
   watch time and lines heard again (first pass only), excluded from finished-episode maths and
-  the engagement model. `GET /clips`, `GET /clips/{episode}/{idx}.mp4`. Streaming only: the
-  feed needs the server reachable.
+  the engagement model. `GET /clips`, `GET /clips/{episode}/{idx}.mp4`.
+  **On the phone (2026-11-30, `clipstore.ts`):** the phone holds a rolling set of clips, up to a
+  budget (Settings → Clips: none / 50 / 100 / 200 / 500 / 1000, ~1.5 MB each; default 100), and the tab plays
+  from that set first — server reachable or not — until each clip in it has been shown; the end
+  card then says the next ones stream from the server (no server: the set goes round again,
+  least shown first). The queue's **⬇ download all** is the only download: it syncs the set
+  (`POST /clips/sync {have, limit}`, `tools.clips.sync`) — the phone names what it holds
+  unshown, the server answers with the set to hold: those, the fade-outs due now, the fade-outs
+  coming due within 7 days (one clip a word, at most a quarter of the budget, stamped `due_at`
+  and held back until then) and the feed's next clips — by name only; the bundles of the ones the phone lacks come 40 at a
+  time from `POST /clips/bundles {ids}` (a thousand in one answer is ~50 MB) and are kept one
+  file a clip beside its mp4. Named files are fetched, every other
+  file is removed — a clip leaves once shown, thumbed down or retired, and returns when its
+  next showing nears.
 - **Chat tab (`#/chat`, `#/chat/<id>`, `#/chat/new`, 2026-11-30).** An AI conversation partner who answers only in
   Japanese (server: the row above). You on the right as plain bubbles; each answer on the left as the news
   reader's text — every token a tap target, the shared popup and mark cycle, marks synced live under mode

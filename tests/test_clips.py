@@ -169,6 +169,57 @@ class ServerClipsTest(ServerTestBase):
             self.assertEqual([(e["id"], e["phase"]) for e in got], [(entry["id"], "fade")])
             self.assertEqual(clips.servable(self.cfg, lconn, now - timedelta(days=1.5)), [])
 
+    def test_sync_names_the_set_the_phone_holds(self):
+        self.app.state.clip_sweep()
+        self.sitting("v1", [[0.0, 4.0]])
+        post = lambda **body: self.client.post("/clips/sync", headers=self.auth, json=body)
+        self.assertEqual(self.client.post("/clips/sync", json={}).status_code, 401)
+        entry = clips.load_index(self.cfg)[0]
+        got = post(have=[], limit=50).json()
+        self.assertEqual([c["id"] for c in got["clips"]], [entry["id"]])
+        self.assertEqual(got["clips"][0], {"id": entry["id"], "episode_id": EP, "sentence_idx": 1,
+                                           "focus": "公園", "why": "pick"})
+        full = self.client.post("/clips/bundles", headers=self.auth, json={"ids": [entry["id"], "x:1"]}).json()
+        self.assertEqual([c["id"] for c in full["clips"]], [entry["id"]])
+        self.assertIn("tokens", full["clips"][0]["sentences"][1])
+        # the word turns known today: nothing to show now, but the clip's
+        # first fade-out showing is a day off — it rides along, dated
+        lconn = lc.open_db(self.cfg["ledger_db"])
+        now = datetime.now(timezone.utc)
+        lconn.execute(
+            "INSERT INTO status_log (lemma, kind, from_status, to_status, ts) "
+            "VALUES ('公園', 'word', 'learning', 'known', ?)", (now.isoformat(),))
+        with unittest.mock.patch.object(lc, "known_words", lambda *_: {"公園"}):
+            snap = clips.ledger_snapshot(self.cfg, lconn, fresh=True)
+            self.assertEqual(clips.feed(self.cfg, lconn)["clips"], [])
+            got = clips.sync(self.cfg, lconn, have=[entry["id"]], limit=50)
+            self.assertEqual([(c["id"], c["why"]) for c in got["clips"]], [(entry["id"], "fade")])
+            due = datetime.fromisoformat(got["clips"][0]["due_at"].replace("Z", "+00:00"))
+            self.assertAlmostEqual((due - now).total_seconds(), 86400, delta=5)
+            # too far off to hold yet
+            far = now - timedelta(days=30)
+            self.assertEqual(clips.sync(self.cfg, lconn, limit=50, now=far)["clips"], [])
+            self.assertTrue(snap["known"])
+
+    def test_sync_keeps_what_the_phone_holds_and_tops_up(self):
+        E = lambda i, **kw: {"id": f"e{i}:{i}", "episode_id": f"e{i}", "sentence_idx": i,
+                             "focus": f"w{i}", "phase": "learn", **kw}
+        ready = [E(i) for i in range(6)] + [E(6, phase="fade")]
+        soon = [E(7, phase="fade", due_at="2026-12-03T00:00:00Z"),
+                E(8, phase="fade", due_at="2026-12-02T00:00:00Z"),
+                E(9, phase="fade", due_at="2026-12-04T00:00:00Z", focus="w8")]
+        snap = {"known": set(), "unknown": set(), "interest": set(), "should": [], "confirm": set()}
+        with unittest.mock.patch.object(clips, "servable", lambda *a, **k: ready + soon), \
+                unittest.mock.patch.object(clips, "ledger_snapshot", lambda *a, **k: snap), \
+                unittest.mock.patch.object(clips, "shown_log", lambda *a: {}), \
+                unittest.mock.patch.object(clips, "_serve", lambda cfg, snap, chosen, pool: {"clips": chosen}):
+            got = [e["id"] for e in clips.sync(self.cfg, None, have=["e3:3", "e4:4", "gone:1"], limit=5)["clips"]]
+        # held ones stay, the due fade-out and the soonest dated one come, one seat is left to the feed
+        self.assertEqual(len(got), 5)
+        self.assertTrue({"e3:3", "e4:4", "e6:6", "e8:8"} <= set(got))
+        self.assertEqual(got[-1], "e8:8")   # dated clips last
+        self.assertNotIn("e9:9", got)       # one clip a word
+
 
 import unittest.mock  # noqa: E402
 

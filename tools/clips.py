@@ -484,20 +484,26 @@ def _dt(iso):
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
 
-def fade_due(known_at, shows, now, fade_days=FADE_DAYS):
-    """Where a known word's clip stands on the fade-out schedule:
-    "due" / "wait" / "retired". `known_at` is when the word turned known
-    (None = known since before the log: retired), `shows` every time one of
-    its clips was shown (ISO, any order), `now` a datetime."""
+def fade_when(known_at, shows, fade_days=FADE_DAYS):
+    """When a known word's clip is next due on the fade-out schedule — a
+    datetime, or None once it has retired. `known_at` is when the word turned
+    known (None = known since before the log: retired), `shows` every time
+    one of its clips was shown (ISO, any order)."""
     from datetime import timedelta
     if not known_at:
-        return "retired"
+        return None
     t0 = _dt(known_at)
     after = sorted(_dt(x) for x in shows if _dt(x) > t0)
     if len(after) >= len(fade_days):
-        return "retired"
-    anchor = after[-1] if after else t0
-    return "due" if now >= anchor + timedelta(days=fade_days[len(after)]) else "wait"
+        return None
+    return (after[-1] if after else t0) + timedelta(days=fade_days[len(after)])
+
+
+def fade_due(known_at, shows, now, fade_days=FADE_DAYS):
+    """Where a known word's clip stands on the fade-out schedule:
+    "due" / "wait" / "retired" (fade_when says when)."""
+    at = fade_when(known_at, shows, fade_days)
+    return "retired" if at is None else "due" if now >= at else "wait"
 
 
 _snap = {"at": 0.0, "key": None, "v": None, "busy": False}
@@ -546,11 +552,14 @@ def ledger_snapshot(cfg, conn, fresh=False):
     return _snap["v"]
 
 
-def servable(cfg, conn, now=None, snap=None):
+def servable(cfg, conn, now=None, snap=None, horizon_days=0):
     """Index entries the feed may show right now, each stamped with `focus`
     (the word it is being shown for) and `phase`: "learn" while any of its
-    words is not known, "fade" when all are known and one is due."""
-    from datetime import datetime, timezone
+    words is not known, "fade" when all are known and one is due. With
+    `horizon_days`, fade-outs coming due within that many days are listed
+    too, stamped `due_at` (ISO) — not to be shown before then (the phone
+    keeps them so they are there when their day comes)."""
+    from datetime import datetime, timedelta, timezone
     now = now or datetime.now(timezone.utc)
     snap = snap or ledger_snapshot(cfg, conn, fresh=True)
     known = snap["known"] - snap["unknown"]
@@ -571,10 +580,16 @@ def servable(cfg, conn, now=None, snap=None):
         if open_:
             out.append({**e, "focus": open_[0], "phase": "learn"})
             continue
-        due = [w for w in e["lemmas"]
-               if fade_due(since.get(w), by_word.get(w, []), now) == "due"]
-        if due:
-            out.append({**e, "focus": due[0], "phase": "fade"})
+        when = sorted((at, w) for w in e["lemmas"]
+                      for at in [fade_when(since.get(w), by_word.get(w, []))] if at)
+        if not when:
+            continue   # every word retired
+        at, w = when[0]
+        if at <= now:
+            out.append({**e, "focus": w, "phase": "fade"})
+        elif horizon_days and at <= now + timedelta(days=horizon_days):
+            out.append({**e, "focus": w, "phase": "fade",
+                        "due_at": at.isoformat().replace("+00:00", "Z")})
     return out
 
 
@@ -600,17 +615,12 @@ def order(entries, shown, interest=(), rng=None):
     return out
 
 
-def feed(cfg, conn, limit=FEED_SIZE, rng=None, now=None):
-    """What GET /clips answers: `{clips: [bundle…], pool, lists}` — the next
-    `limit` clips in feed order. Each bundle carries `focus` (the word it is
-    shown for), `why` ("interest" ★ / "should_know" / "pick" / "fade") and
-    its tokens' known flags as of now; `lists` are the standing lists
-    (think-you-know / ★ / should-know) narrowed to the words on these clips."""
-    snap = ledger_snapshot(cfg, conn)
-    entries = servable(cfg, conn, now, snap)
+def _serve(cfg, snap, chosen, pool):
+    """The feed answer for the index entries `chosen`: their bundles with
+    `focus`, `why`, `due_at` (a fade-out not due yet) and each token's known
+    flag as of now, plus the standing lists narrowed to these clips."""
     interest, should = snap["interest"], snap["should"]
     known, unknown = snap["known"], snap["unknown"]
-    chosen = order(entries, shown_log(conn), interest, rng)[:limit]
     clips, here = [], set()
     for e in chosen:
         mp4, js = clip_paths(cfg, e["episode_id"], e["sentence_idx"])
@@ -630,12 +640,98 @@ def feed(cfg, conn, limit=FEED_SIZE, rng=None, now=None):
         b["focus"] = e["focus"]
         b["why"] = ("fade" if e["phase"] == "fade" else "interest" if e["focus"] in interest
                     else "should_know" if e["focus"] in should else "pick")
+        if e.get("due_at"):
+            b["due_at"] = e["due_at"]
         clips.append(b)
-    return {"clips": clips, "pool": len(entries),
+    return {"clips": clips, "pool": pool,
             "lists": {"interest": sorted(interest & here),
                       "confirm": sorted(snap["confirm"] & here),
                       "should_know": [l for l in should if l in here]},
             "at": lc.now_iso()}
+
+
+def feed(cfg, conn, limit=FEED_SIZE, rng=None, now=None):
+    """What GET /clips answers: `{clips: [bundle…], pool, lists}` — the next
+    `limit` clips in feed order. Each bundle carries `focus` (the word it is
+    shown for), `why` ("interest" ★ / "should_know" / "pick" / "fade") and
+    its tokens' known flags as of now; `lists` are the standing lists
+    (think-you-know / ★ / should-know) narrowed to the words on these clips."""
+    snap = ledger_snapshot(cfg, conn)
+    entries = servable(cfg, conn, now, snap)
+    chosen = order(entries, shown_log(conn), snap["interest"], rng)[:limit]
+    return _serve(cfg, snap, chosen, len(entries))
+
+
+SYNC_HORIZON_DAYS = 7    # fade-outs due within this long ride along to the phone
+SYNC_SOON_SHARE = 0.25   # …in at most this share of the phone's budget
+
+
+def sync(cfg, conn, have=(), limit=100, rng=None, now=None):
+    """What POST /clips/sync answers: the set of clips the phone should be
+    holding — at most `limit` — in the shape of the feed, each clip by name
+    only (SYNC_KEYS). `have` are the
+    clips it holds and has not shown yet. The set, in the order the budget
+    is spent:
+
+      1. what it holds that is still worth showing (so a sync tops the set
+         up instead of swapping it for another random draw of the unseen);
+      2. fade-outs due now;
+      3. fade-outs coming due within SYNC_HORIZON_DAYS, soonest first, each
+         stamped `due_at` — on the phone before their day, shown from it on;
+      4. the feed's next clips.
+
+    The phone removes every file the answer does not name: clips it has
+    shown, clips thumbed down, clips whose word turned known (they come back
+    under 3 when their day nears) or retired."""
+    snap = ledger_snapshot(cfg, conn)
+    entries = servable(cfg, conn, now, snap, horizon_days=SYNC_HORIZON_DAYS)
+    ready = order([e for e in entries if not e.get("due_at")],
+                  shown_log(conn), snap["interest"], rng)
+    soon = sorted((e for e in entries if e.get("due_at")), key=lambda e: e["due_at"])
+    have, limit = set(have), max(0, limit)
+    picked = []
+
+    def take(group, cap=None):
+        ids = {e["id"] for e in picked}
+        room = limit - len(picked) if cap is None else min(cap, limit - len(picked))
+        for e in group:
+            if room <= 0:
+                break
+            if e["id"] not in ids:
+                picked.append(e)
+                ids.add(e["id"])
+                room -= 1
+
+    take([e for e in ready if e["id"] in have])
+    take([e for e in ready if e["phase"] == "fade"])
+    # one clip a word: showing it moves the word's whole schedule on
+    words, one_each = set(), []
+    for e in soon:
+        if e["focus"] not in words:
+            words.add(e["focus"])
+            one_each.append(e)
+    take([e for e in one_each if e["id"] in have] + one_each, cap=int(limit * SYNC_SOON_SHARE))
+    take(ready)
+    ids = {e["id"] for e in picked}
+    chosen = [e for e in ready if e["id"] in ids] + [e for e in soon if e["id"] in ids]
+    full = _serve(cfg, snap, chosen, len(ready))
+    # names only — the phone asks for the bundles it lacks (`bundles`): a
+    # thousand of them in one answer is ~50 MB
+    full["clips"] = [{k: b[k] for k in SYNC_KEYS if k in b} for b in full["clips"]]
+    return full
+
+
+SYNC_KEYS = ("id", "episode_id", "sentence_idx", "focus", "why", "due_at")
+
+
+def bundles(cfg, conn, ids, now=None):
+    """What POST /clips/bundles answers: the feed bundles of the clips `ids`
+    (those still in the set `sync` draws from), as GET /clips gives them."""
+    snap = ledger_snapshot(cfg, conn)
+    want = set(ids)
+    entries = [e for e in servable(cfg, conn, now, snap, horizon_days=SYNC_HORIZON_DAYS)
+               if e["id"] in want]
+    return _serve(cfg, snap, entries, len(entries))
 
 
 def status(cfg, conn):
