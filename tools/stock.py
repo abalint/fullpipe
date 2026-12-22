@@ -256,16 +256,45 @@ def report(cfg, **overrides):
         jobs = q.list_jobs(conn)
     finally:
         conn.close()
-    return compute(cfg, jobs, durations=_ledger_durations(cfg),
-                   probe=lambda ep: _probe_duration(cfg, ep),
-                   last_pass=_last_recommend_pass(cfg),
-                   server_alive=server_up(cfg), **overrides)
+    last_pass = _last_recommend_pass(cfg)
+    rep = compute(cfg, jobs, durations=_ledger_durations(cfg),
+                  probe=lambda ep: _probe_duration(cfg, ep),
+                  last_pass=last_pass,
+                  server_alive=server_up(cfg), **overrides)
+    return add_shelves(cfg, rep, last_pass)
+
+
+def add_shelves(cfg, rep, last_pass=None, now=None):
+    """The stock is two shelves — things to listen to and things to watch
+    (tools.mix). A full video shelf must not hide an empty audio one: when
+    either is under its floor, a top-up is due for at least the gap."""
+    from tools import mix
+    now = now or datetime.now(timezone.utc)
+    sh = mix.shelves_for_report(cfg, rep)
+    rep["shelves"] = sh
+    gap = sum(max(0.0, sh["floors"][k] - sh["hours"][k]) for k in sh["floors"])
+    s, v = rep["settings"], rep["verdict"]
+    cooldown_ok = last_pass is None or now - last_pass >= timedelta(hours=s["recommend_cooldown_hours"])
+    if gap > 0:
+        short = ", ".join(f"{k} {sh['hours'][k]}h < {sh['floors'][k]}h"
+                          for k in sh["floors"] if sh["hours"][k] < sh["floors"][k])
+        if cooldown_ok:
+            rep["deficit_hours"] = round(max(rep["deficit_hours"], gap), 2)
+            rep["picks_needed"] = max(rep["picks_needed"],
+                                      math.ceil(rep["deficit_hours"] / max(0.1, rep["avg_hours_per_pick"])))
+            v["recommend"] = v["act"] = True
+            v["reason"] += f"; shelf short ({short}) → need +{rep['deficit_hours']}h"
+        else:
+            v["reason"] += f"; shelf short ({short}), recommend on cooldown"
+    return rep
 
 
 def brief(rep):
     h, v = rep["hours"], rep["verdict"]
     acts = [k for k in ("curate", "recommend", "drain") if v[k]] or ["nothing"]
-    return (f"stock: staged {h['staged']}h · to-curate {h['to_curate']}h · "
+    sh = (rep.get("shelves") or {}).get("hours")
+    shelves = f" · audio {sh['audio']}h / video {sh['video']}h" if sh else ""
+    return (f"stock: staged {h['staged']}h{shelves} · to-curate {h['to_curate']}h · "
             f"in-flight {h['in_flight']}h · pipeline {h['pipeline']}h · "
             f"do: {', '.join(acts)} ({v['reason']})")
 

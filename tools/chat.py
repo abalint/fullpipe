@@ -224,7 +224,8 @@ _EPISODE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$")
 
 
 def about_kind(episode_id):
-    for prefix, kind in (("manga_", "manga"), ("news_", "news"), ("page_", "page")):
+    for prefix, kind in (("manga_", "manga"), ("news_", "news"), ("page_", "page"),
+                         ("game_", "game")):
         if episode_id.startswith(prefix):
             return kind
     return "video"
@@ -295,6 +296,7 @@ _ABOUT_WORDS = {
     "manga": ("a manga volume they are reading", "read", "Its text, bubble by bubble, under each page"),
     "news": ("an article they are reading in the app's news pages", "read", "The article"),
     "page": ("a discussion thread they are reading", "read", "The thread"),
+    "game": ("a visual novel they are playing", "read", "Its script, screen by screen"),
 }
 
 

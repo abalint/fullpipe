@@ -3,6 +3,7 @@ the worker's Stage-2 artifact detection. No network, no ASR — artifacts are
 written directly, the way test_tools.py stages fixtures."""
 
 import json
+import time
 import sys
 import tempfile
 import unittest
@@ -983,8 +984,8 @@ class TestRoutes(ServerTestBase):
         # the CLI's per-day totals
         totals = lc.query_view_totals(lconn)
         self.assertEqual(totals, [
-            {"day": "2026-09-02", "watch": 1234.5, "listen": 0.0, "read": 0.0, "write": 0.0},
-            {"day": "2026-09-01", "watch": 0.0, "listen": 600.0, "read": 0.0, "write": 0.0},
+            {"day": "2026-09-02", "watch": 1234.5, "listen": 0.0, "read": 0.0, "write": 0.0, "game": 0.0},
+            {"day": "2026-09-01", "watch": 0.0, "listen": 600.0, "read": 0.0, "write": 0.0, "game": 0.0},
         ])
 
     def test_journal_roundtrip(self):
@@ -1205,6 +1206,64 @@ class TestRoutes(ServerTestBase):
         # 公園's only evidence was this episode — projection row gone too
         self.assertIsNone(lconn.execute(
             "SELECT lemma FROM lemmas WHERE lemma='公園'").fetchone())
+
+    def test_batch_delete(self):
+        """POST /jobs/delete: several rows in one call; a missing row counts
+        as done, a refused one is reported without stopping the rest."""
+        ep_dir = self.stage_episode(with_curate=True)
+        conn, _ = self._enqueue_at("staged")
+        other, _ = q.enqueue(conn, "https://youtu.be/otherVideo1")
+        q.set_state(conn, other["id"], "downloading", episode_id=other["id"])
+        self.client.post("/taps", json={"episode_id": EP, "batch_id": "f" * 16,
+                                        "taps": [["公園", "k"]]}, headers=self.auth)
+        r = self.client.post("/jobs/delete", headers=self.auth,
+                             json={"ids": [EP, "yt_goneGoneGo1", other["id"]]})
+        self.assertEqual(r.status_code, 200)
+        res = {x["id"]: x for x in r.json()["results"]}
+        self.assertTrue(res[EP]["ok"])
+        self.assertTrue(res["yt_goneGoneGo1"]["ok"])  # 404 = already gone
+        self.assertEqual(res[other["id"]]["status"], 409)
+        self.assertFalse(res[other["id"]]["ok"])
+        self.assertFalse(ep_dir.exists())
+        self.assertIsNotNone(q.get_job(conn, other["id"]))
+        self.join_purge()
+        lconn = lc.open_db(self.cfg["ledger_db"])
+        self.assertEqual(lconn.execute(
+            "SELECT COUNT(*) FROM evidence WHERE episode_id=?", (EP,)).fetchone()[0], 0)
+        self.assertEqual(lconn.execute(
+            "SELECT COUNT(*) FROM behavior_events WHERE kind='removed' AND episode_id=?",
+            (EP,)).fetchone()[0], 1)
+
+    def test_purge_retries_when_ledger_locked(self):
+        """An unwind that loses the write lock is retried later, not dropped,
+        and stays owed on disk until it lands."""
+        import sqlite3
+        from unittest import mock
+        self.stage_episode(with_curate=True)
+        self._enqueue_at("staged")
+        self.client.post("/taps", json={"episode_id": EP, "batch_id": "g" * 16,
+                                        "taps": [["公園", "k"]]}, headers=self.auth)
+        purger = self.client.app.state.purger
+        purger.RETRY_S = 0.3
+        hog = sqlite3.connect(self.cfg["ledger_db"])
+        hog.execute("BEGIN IMMEDIATE")
+        with mock.patch.object(lc, "BUSY_TIMEOUT_S", 0.1):
+            r = self.client.request("DELETE", f"/jobs/{EP}", headers=self.auth)
+            self.assertEqual(r.status_code, 200)
+            time.sleep(1.0)  # first pass loses the lock
+            owed = json.loads((Path(self.cfg["work_dir"]) / "pending_purges.json").read_text())
+            self.assertIn(EP, owed)
+            hog.rollback()
+            hog.close()
+            self.join_purge()
+        lconn = lc.open_db(self.cfg["ledger_db"])
+        self.assertEqual(lconn.execute(
+            "SELECT COUNT(*) FROM evidence WHERE episode_id=?", (EP,)).fetchone()[0], 0)
+        self.assertEqual(lconn.execute(
+            "SELECT COUNT(*) FROM behavior_events WHERE kind='removed' AND episode_id=?",
+            (EP,)).fetchone()[0], 1)
+        self.assertNotIn(EP, json.loads(
+            (Path(self.cfg["work_dir"]) / "pending_purges.json").read_text()))
 
     def test_delete_unwatched_rated_keeps_rating(self):
         """Rate-then-discard: the dislike survives as a rating-only tombstone
@@ -1439,7 +1498,7 @@ class TestRoutes(ServerTestBase):
             self.assertLessEqual(b["known"], b["total"])
         # the per-medium block (2026-09-22): watching / reading / listening
         media = body["media"]["media"]
-        self.assertEqual(set(media), {"watch", "read", "listen", "write"})
+        self.assertEqual(set(media), {"watch", "read", "listen", "write", "game"})
         self.assertEqual(media["read"]["sittings"], 0)
         self.assertIn("became_known", media["watch"])
         self.assertIn("list", body["media"]["elsewhere"])

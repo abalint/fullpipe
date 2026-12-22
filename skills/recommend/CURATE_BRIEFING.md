@@ -86,7 +86,12 @@ Read coverage.json (`stats`, `candidates` — each has lemma/reading/pos/freq_ra
 read the WHOLE transcript, start to finish. Then write `<ep_dir>/curate.json` exactly per SKILL.md
 Step 3: synopsis (2–4 English sentences, orient, no spoilers), genre + format (categorical, reuse
 labels: genre interview|podcast|talk-radio|comedy|explainer|lecture|audio-drama|gameplay|news…;
-format talking-head|podcast|live-action|radio|animation|slideshow|audio-only…), topics (2–5 tags),
+format talking-head|voiceover|podcast|live-action|radio|animation|slideshow|audio-only… — LOOK before you
+label a video's format: `ffmpeg -v error -i <ep_dir>/video.mp4 -vf "fps=1/<duration/8>,scale=480:-1" -frames:v 8
+<SCRATCH>/<EPISODE_ID>/f%d.jpg` and Read the frames. `talking-head` means the speaker is on camera;
+a voice over product shots / stock footage / screen captures with nobody on camera is `voiceover`.
+The recommender learns from this label, so a guess from the transcript is worse than nothing),
+topics (2–5 tags — reuse existing tags for the subject: `$PY -m tools.mix state` → `labels_in_use.topics`),
 difficulty_felt 1–5, keywords (gloss EVERY candidate, ≤4-word episode sense + Japanese usage `note`;
 also hand-rescue thematic words the 50-cap buried — `candidates_dropped_by_cap` is 70–470 here),
 focal_points 3–7 with one-line why, weighting, picks_rationale, exclude (non-words/misparses/junk),

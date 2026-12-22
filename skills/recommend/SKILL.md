@@ -1,6 +1,6 @@
 ---
 name: recommend
-description: Curiosity engine for the fullPipe Immersion Workstation — "what should I watch next?" Harvests candidate Japanese videos from YouTube's unauthenticated graph (related-video rails around what you loved, JP-native search, fresh uploads from your channels), then YOU (this session — no cloud LLM) judge, rank, and diversify them in two lanes — an exploit lane ranked against the taste on record, and a taste-blind explore lane drawn from ATLAS.md's unsampled clusters under a hard quota — then runs the whole pipeline unattended — enqueue, Stage 1, and parallel Opus subagents curating each pick to `staged` — with no questions asked. Bare `/recommend` does an open curiosity pass (breadth across genres, novelty-weighted); `/recommend about <topic>` narrows the region but keeps the variety. Reads the ledger's rated history + channels as seeds; writes nothing to the ledger (the crawl pool is a separate discovery store). Use for "/recommend", "/recommend about X", "recommend me videos", "what should I watch", "find me something new to immerse in", "discover Japanese channels".
+description: Curiosity engine for the fullPipe Immersion Workstation — "what should I watch next?" Harvests candidate Japanese videos from YouTube's unauthenticated graph — above all the related-video rails around what the user actually finished, replayed and thumbed up (one step sideways into channels he has never seen), plus fresh uploads from channels that have landed and JP-native search — then YOU (this session — no cloud LLM) vouch for each candidate's quality and label it, and `tools.mix` decides the slate from the user's behaviour alone (what he played, dropped, deleted and thumbed), keeping it varied and keeping an audio shelf and a video shelf stocked. Then the whole pipeline runs unattended — enqueue, Stage 1, and parallel Opus subagents curating each pick to `staged` — with no questions asked. Bare `/recommend` does an open pass; `/recommend about <topic>` narrows the region. Reads the ledger's history as seeds; writes nothing to the ledger (the crawl pool is a separate discovery store). Use for "/recommend", "/recommend about X", "recommend me videos", "what should I watch", "find me something new to immerse in", "discover Japanese channels".
 ---
 
 # /recommend — curiosity orchestrator
@@ -15,7 +15,7 @@ of `gpt-4o-mini` (the user prefers CLI/agent over cloud API).
 
 ```
   DUMB TOOL (tools.harvest)                 THIS SESSION (judgment, no API)
-  seeds ─► run(related+search+rss) ──────► [YOU: expand · judge · rank · diversify] ─► picks
+  seeds ─► run(related+search+rss) ──────► [YOU: find · vouch · label] ─► tools.mix draws ─► picks
             │                                        │                                    │
       YouTube graph, unauth              taste.md + rated history                enqueue → worker
       → discover.db (NOT the ledger)     → JP queries, scoring, clustering             │
@@ -36,17 +36,40 @@ centroid-convergence — the opposite of the novelty-seeking curiosity engine th
 user wants. The reachable edges (similarity rail, search, RSS) are the right raw
 material. (rec-system research 2026-07-06.)
 
-**Two lanes, one hard quota.** A pass that ranks everything against taste
-converges: related-rails, channel RSS, and taste-expanded queries can only fetch
-the *neighborhood of what's already been watched*, and the ratings only describe
-what past passes fed them — a feedback loop (the 2026-07-26 "new and fun" pass
-returned the same docs/walking because of exactly this). So every pass runs an
-**exploit lane** (taste-anchored, the machinery below) and an **explore lane**
-supplied by `ATLAS.md` (same directory) — a taste-blind map of native Japanese
-YouTube clusters the rated history has never touched. The explore quota is
-structural (Step 0.4), enforced by provenance and the re-skin test (Step 4) —
-never by a "novelty bonus" inside taste scoring, which is the version that
-already failed.
+**Who decides what (2026-12-10 — this replaced the two lanes and the quota).**
+You find candidates and vouch for them: real voice, speech, made with craft,
+worth an hour. You do **not** decide what the user is in the mood for, and you
+do not balance the slate. `tools.mix` does both, from behaviour:
+
+- every video sent earns a reward from what he did with it (thumbed up or
+  replayed ≈ 1, finished ≈ 0.7, dropped ≈ 0.1–0.35, deleted unplayed = 0);
+- one model is fitted to those rewards over everything curation recorded
+  about each video — genre, format, topic tags, channel, the presenter
+  profile, audio or video, **how it was found** — recent weeks counting
+  most. It is fitted jointly, so a miss is blamed on what explains it: a
+  bad video from a liked kind lands on its channel, not on the kind;
+- the slate is drawn by Thompson sampling with diminishing returns: a kind
+  just taken, or still unwatched on the phone, is discounted, so no slate
+  fills with one shape, no channel shows up nightly, and a kind is not sent
+  again until he has shown what he does with the last one.
+
+There are no lanes, no quotas, no reserved slots for a kind or a channel, and
+no rule in this file that names a genre. If he deletes three craftsman
+interviews tonight, tomorrow's draw already knows. Why it was rebuilt: the
+old explore lane searched *far* topics by keyword and 43 % of what it sent
+from new channels was rejected (n=123), while new channels reached by a
+**sideways step** — the related rail of a video he had watched — were rejected
+0 of 9 times and almost never tried; the "standing lanes" turned each thing
+he said into a daily slot (the same two creators every night); and nothing
+he did reached the next pass except through a prose digest rewritten every
+few weeks, which is how five days of deleted lectures were answered with
+eleven 対談.
+
+**Novelty is sideways.** New material comes mainly from one step out from
+something he liked: same pull, different channel / subject / format. Far
+jumps (an `ATLAS.md` cluster nobody has pointed at) are still allowed into
+the longlist — a few — and compete on the same terms; `tools.mix` knows how
+first tries and keyword finds have gone lately and prices them accordingly.
 
 ## Conventions
 
@@ -58,7 +81,7 @@ already failed.
   design, so crawl junk never pollutes the event-sourced ledger. Harvesting
   writes only here.
 - `taste.md` (optional): a hand-written or agent-written taste digest at
-  `$FULLPIPE/taste.md`. The legible profile you rank against; the user edits it.
+  `$FULLPIPE/taste.md`. The record in words (statements, vetoes); nothing ranks against it.
 
 ## Step 0 — preflight
 
@@ -67,8 +90,8 @@ already failed.
    recommender has no taste to learn from yet — tell the user to watch and rate a
    few things through `/immerse` first, then come back. A cold recommender guesses.
 2. **Topic?** `/recommend about <topic>` → focused mode (Step 2 seeds from the
-   topic). Bare `/recommend` → open mode. Note the count if they asked for one
-   ("recommend 5"); default to **6–8 picks**.
+   topic). Bare `/recommend` → open mode. The size of a pass is **hours**
+   (the caller's deficit, or about 6 h when nothing is said).
 3. **Comprehensibility mode?** If the ask reaches for *easy-to-follow* content —
    `/recommend comprehensible`, "highly comprehensible", "stuff I can actually
    follow", "made for natives but easy", "low difficulty" — flip on
@@ -87,61 +110,51 @@ already failed.
    and shown** — it's cheap and informative — but novelty stays primary and you
    don't filter on it ([[recommend-novelty-over-centroid]]: taste is a guardrail,
    not gravity; comprehensibility is a *calibrator*, honored hard only when asked).
-4. **Mood + novelty demand → the lane quota.** Parse two things from the ask's
-   wording before touching any data:
-   - **Mood.** An *entertainment* ask ("fun", "enjoyable", "something to laugh
-     at", "light", "not another documentary") vs a *learn/edify* ask vs unstated.
-     CRITICAL: "fun" does **not** mean "my highest-rated veins" — the rated
-     record is edification-heavy because that's what past passes fed it, not
-     because the user prefers edification (taste.md, "What this file cannot
-     see"). An entertainment ask pulls the explore lane from the atlas's
-     fun/hybrid-tagged clusters, and biases even the exploit lane toward the
-     playful end of the record (quirky experiments) over docs.
-   - **Novelty demand.** "new", "fresh", "different", "surprise me", "outside my
-     usual", "don't box me in" → explore-heavy.
-   **Standing lanes come first.** Whatever `taste.md`'s first section asks for
-   on a standing basis is served on every bare pass before the quota is
-   filled — today: about a quarter of the hours on **ideas content**
-   (maths, science, philosophy, religion, by real people), and at least one
-   or two **high-craft creator-driven** picks judged from the standing
-   candidate pool (`harvest list --status new` holds thousands never looked
-   at). An ideas pick from a cluster he has never sampled also counts toward
-   the explore quota; a creator pick does not. Since 2026-11-30 also the
-   **news lane** (Step 2, "News pool"): one or two picks per bare pass —
-   more on a pass of ten or more — of tech reviews, gaming news and GTA6
-   video, drawn from what the News tab is covering. They are exploit-lane
-   picks (a stated interest) and never count toward the explore quota.
+4. **The ask.** A bare pass needs nothing parsed. An ask with words in it
+   ("something light", "more audio", "about X") shapes **what you go looking
+   for** in Step 2 — it never becomes a quota or a reserved slot, and a
+   standing statement in `taste.md` is not a lane. The only standing order
+   is the daily show (`tools.daily`, run by the night pass), which is not a
+   pick and is never chosen here.
 
-   **The quota is hard and structural:** bare open pass → at least **half** the
-   picks from the explore lane; explicit novelty ask → at least **two-thirds**;
-   `about <topic>` mode → at least a quarter (unsampled angles *on the topic*
-   count). A pick counts toward the quota only if it traces to an unsampled
-   atlas cluster **and** survives the re-skin test (Step 4). If explore
-   candidates run short, harvest more (Step 3 is cheap) — never backfill the
-   quota from the exploit lane.
-
-## Step 1 — read the taste (seeds)
+## Step 1 — read the state
 
 ```sh
-$PY -m tools.harvest seeds   # rated[], channels[], liked_video_ids[], blocked_channel_ids[], watched_count
+$PY -m tools.mix state --hours <H>   # what behaviour says, what is still unwatched, where to look
+$PY -m tools.harvest seeds           # rated[], channels[], liked_video_ids[], blocked_channel_ids[]
 ```
 
-Read it, plus `taste.md` if it exists — **starting with its first section,
-"What the user has said he wants"**. Those standing statements are part of
-every pass, including a bare one: nobody should have to repeat them in the ask.
-Then look at what he actually did with what was sent:
+`mix state` is the picture you work from:
 
-```sh
-$PY -m tools.engage recent      # the last 30 days: the mix by genre / format / channel,
-                                # and what was replayed, dropped early, skipped, or
-                                # deleted without being played
-```
+- `shelves_hours` vs `shelf_floors` — how much unwatched **audio** and
+  **video** is on the phone. The slate will fill whichever is short, so the
+  longlist must contain enough of it.
+- `unwatched` — what is already waiting. More of the same kinds will be
+  discounted to near nothing; don't spend harvest on them.
+- `kinds` / `genres` / `formats` / `topics` / `presenters` / `channels` —
+  `pull` (how much this feature moves the odds once everything else about
+  the video is accounted for; 0 = none), `liked` (the plain recent average,
+  for comparison), `seen`, `waiting_or_recent` and `repeat_discount` (what
+  one more of it is worth right now). Go looking where `pull` is positive
+  and `repeat_discount` is near 1, and in kinds and topics **absent** from
+  the tables (never tried). A low `liked` beside a `pull` near 0 means the
+  misses were explained by something else — usually a particular channel —
+  so the kind itself is still open.
+- `found_by` — how picks have fared by the way they were found
+  (`related|new` = a sideways step into a new channel; `search|new` = a
+  keyword find).
+- `related_seeds` — tonight's sideways starting points: videos he liked,
+  drawn at random in proportion to how much, different every night.
 
-Use it as a judge would, not as a rule table: a batch deleted unwatched is the
-clearest "not this" there is — do not hand back its shape; a kind that has
-filled the recent mix can rest without being banned; something replayed is
-worth more than something merely finished (he finishes most things). Say in
-the pass summary what you saw and what you changed because of it.
+`taste.md` is background: read its statements and its hard vetoes
+(synthetic voices, AI imagery, no speech, blocked channels, horror) so you
+can recognise what he means and gate quality. **Do not rank against it, and
+do not turn anything in it into a share of the slate.** What he did
+yesterday outranks what the digest said last week, and the tool has already
+read what he did.
+
+The rest of this step is reference for reading `harvest seeds` (used for
+gates, RSS ids and presenter judgment — not for ranking):
 
 Build a working model of the taste from:
 
@@ -194,99 +207,56 @@ Build a working model of the taste from:
 
 If `taste.md` is missing or stale, note it — you'll offer to write one in Step 6.
 
-## Step 1.5 — map the unexplored (atlas + pass log)
+## Step 1.5 — the atlas (far jumps, a few)
 
-Read `ATLAS.md` (this skill's directory) — the taste-blind cluster map — and the
-pass log at `<work_dir>/recommend-log.jsonl` (one JSON line per past pass; may
-not exist yet). Mark each atlas cluster:
+`ATLAS.md` (this skill's directory) maps native Japanese YouTube kinds. Use
+it for a **small** share of the longlist — two to four candidates from kinds
+absent from `mix state`'s tables and not offered in the last few passes
+(`<work_dir>/recommend-log.jsonl`). They are not owed a place: they go into
+the same draw. Pick specimens a native would watch for pleasure — a made
+programme or a creator's video, not raw footage of an event. When the atlas
+runs dry, map a new kind yourself and append it to `ATLAS.md` in Step 5.
 
-- **sampled** — the rated history has episodes in it → exploit territory; taste
-  applies.
-- **offered** — presented in a recent pass but never taken/rated → rotate away
-  unless the ask points straight at it.
-- **unsampled** — never rated, not recently offered → **explore-lane supply.**
+## Step 2 — where to look (sideways first)
 
-Pick **3–5 unsampled clusters** for this pass: match the ask's mood (fun ask →
-fun/hybrid tags), rotate against the log, and prefer clusters *far* from the
-rated veins. Atlas entries flagged `near-box` resemble an existing vein in
-experience shape — they're fine picks but do **not** satisfy a novelty ask or
-the quota. The sampled/unsampled call comes from the ledger + log at runtime,
-never from memory of past passes.
+The slate can only be as varied as the longlist. Build one of at least
+**three times the hours asked**, from these sources, in this order of weight:
 
-**When the atlas runs dry, map new clusters yourself.** If fewer than 3
-unsampled, un-offered clusters fit the pass, invent new ones on the spot —
-native Japanese YouTube formats the atlas doesn't list yet (e.g. 2026-10-25:
-ビジネスピッチ審査, 通販番組, テレビドラマ 第1話, 昭和の記録映像), chosen far from
-the rated veins and passing the re-skin test in experience shape. Write their
-search strings into the explore pool and add them to `ATLAS.md` in Step 5. Don't
-stop to ask, and don't backfill the quota from the exploit lane.
+**1. Sideways (most of the longlist).** Feed `related_seeds` to the related
+rail (Step 3). From what comes back, favour candidates on a **channel he has
+never been sent** — that is the step sideways. Then go one hop further on the
+best of them: harvest the related rail of two or three strong new-channel
+candidates. Also sideways, and worth a search string each: a guest he liked,
+on the guest's own channel or another show; a creator's collaborators; the
+same subject in a different format (a liked interview's subject as a
+documentary, a build, a walk); the same format on a different subject. The
+standing pool already holds thousands of related-rail candidates nobody has
+judged (`harvest list --status new`, `edge == "related"`): read those too.
 
-## Step 2 — expand taste into JP-native queries (your highest-leverage job)
+**2. Feeds.** `--rss` for channels whose `pull` is high. Skip channels
+with something still unwatched — the draw would discount them anyway.
 
-`ytSearch/DESIGN.md` calls this "the single highest-leverage thing AI does here."
-The user can't type these — the genre/format vocabulary is *cultural*, not
-translational. Build **two query pools**, one per lane, plus the small
-news pool described after them:
+**3. Search.** JP-native strings — the vocabulary is cultural, not
+translational — for (a) whichever shelf is short (audio: 番組名 + `ラジオ` /
+`ポッドキャスト` / `podcast` / 放送回; news and talk he has not heard), (b) kinds
+with a positive `pull` that sources 1–2 did not fill, (c) this week's tech
+and games subjects from the News tab (`$PY -m tools.news edition` — the
+product or game name plus `実機レビュー` / `先行プレイ 感想` …; for GTA6 no story
+spoilers), and (d) the atlas kinds from Step 1.5. Search is the weakest
+source of new channels on record; use it to fill gaps, not as the main
+supply.
 
-**Exploit pool (~8–10 strings)** — from the taste model, as ever:
-
-- The 解説 (explainer) ecosystem when it fits the taste: `ゆっくり解説`, `雑学`,
-  `都市伝説`, `歴史解説`, `科学解説`, `ずんだもん解説`, `なるほど系`.
-- The user's demonstrated veins from the rated titles (e.g. `散歩 vlog`,
-  `秘境 旅`, `廃墟 探訪`, `限界ニュータウン` — read what they actually rated high).
-
-**Explore pool (~8–10 strings) — taste-blind by construction.** Take the chosen
-unsampled clusters' search strings from `ATLAS.md` verbatim, plus light variants.
-Do **not** select, reword, or filter these through the taste model — the whole
-point is to fetch what the taste-anchored edges structurally cannot. Note which
-queries belong to which pool: the candidate's `seed` field is how lane
-provenance survives into Step 4. (The `related`/`rss` edges serve only the
-exploit lane; search is the explore lane's *only* edge, so give it real strings.)
-
-**News pool (~4–6 strings) — the News tab's interests, as video**
-(2026-11-30, a trial: `taste.md`, first entry). The user reads tech and
-games on the News tab; this pool finds the same subjects with a person
-talking about them. Build it from two places:
-
-```sh
-$PY -m tools.news edition            # latest edition; also the two files before it in
-ls ~/immersion/news/editions/ | tail -3   # ~/immersion/news/editions/<day>.json
-```
-
-- **This week's subjects.** Read the `tech` and `games` items of the last
-  three editions (headline, `story`) and turn the two or three biggest
-  subjects into video searches a Japanese viewer would type: the product
-  or game name plus the format — `Galaxy S27 Ultra 実機レビュー`,
-  `iPhone 18 Pro 比較`, `<新作タイトル> 先行プレイ 感想`, `Nintendo Direct
-  まとめ 感想`. A device or game the page covered this week is the best
-  query there is: the vocabulary is already half-read. No tech or games
-  items yet (the desks started 2026-11-30) → skip to the standing strings.
-- **Standing strings**, rotated so no pass repeats the last one's:
-  `スマホ レビュー 実機` · `ガジェット レビュー 正直` · `Apple 新製品 レビュー` ·
-  `Galaxy レビュー 長期使用` · `ゲームニュース 今週` · `新作ゲーム 発売予定 注目` ·
-  `GTA6 実況` · `GTA6 検証` · `GTA6 小ネタ` · `GTA6 感想 レビュー`.
-
-Judging (Step 4) is the exploit lane's, with what this kind needs: a real
-voice (the synthetic-voice filter bites hard here — much Japanese gaming
-news and "まとめ" video is VOICEVOX; read `tts_markers` on every one); a
-person who has the thing in their hands or has played it, not a spec-sheet
-or press-release read-through; uploaded recently — a review of last year's
-phone is fine, last year's "this week's news" is not (`probe` gives the
-upload date); for GTA6, **no story spoilers** (drop `ストーリー` / `エンディング`
-/ `ネタバレ` / mission-walkthrough titles — play, experiments, discoveries
-and talk are fine) and solo commentary over group crosstalk. Mark the
-`seed` of every candidate from this pool so the pass summary can say how
-the lane did, and write `"news_lane": [<video ids>]` in the pass's line of
-`recommend-log.jsonl`. When `engage recent` shows these being dropped or
-deleted unplayed over a few passes, shrink the lane to one and say so;
-when they are finished or replayed, let it grow like any other vein.
+Whatever the source, **spread the longlist**: at least eight different
+genre/format kinds, no more than three candidates from one channel, both
+shelves represented, and a majority from channels he has never been sent.
+A longlist of thirty interviews gives the draw nothing to choose between.
 
 Mode adjustments:
 
-- **Focused mode** (`about <topic>`): both pools seed from the topic — exploit =
-  the topic through rated-vein formats, explore = the topic through unsampled
-  atlas formats (`<topic> 検証`, `<topic> 対決`, `<topic> 街頭インタビュー`…).
-  Emit *different angles*, not near-duplicates.
+- **Focused mode** (`about <topic>`): every source seeds from the topic —
+  the related rails of liked videos near it, and the topic through several
+  different formats (`<topic> 検証`, `<topic> 対決`, `<topic> ドキュメンタリー`,
+  `<topic> ラジオ`…). Emit *different angles*, not near-duplicates.
 - **Comprehensibility mode** (Step 0.3): bias the clusters toward genres that
   skew *easy but still native* — one clear speaker, everyday register, concrete
   visually-scaffolded topics (the observed pattern: "follows the pictures" content
@@ -327,66 +297,45 @@ liked video; `search` = your query; `rss` = fresh from a known channel);
 `meta.info` on related carries the view/age text, `meta.published` on RSS the
 upload date.
 
-## Step 4 — judge · rank · diversify (the intelligence; no API)
+## Step 4 — vouch and label (no ranking, no balancing)
 
-This is the LLM-judge, running as **you**. Judge the two lanes **separately** —
-they have different objective functions, and letting taste leak into the explore
-lane is precisely how every pass converges.
+You are the quality gate, not the taste. For every candidate on the
+longlist decide one thing — *is this worth an hour of someone's attention?* —
+and, if yes, label it. Do not drop a candidate because it "isn't his kind of
+thing", and do not keep a weak one because its kind is doing well: both are
+the tool's call, and it has the behaviour to make it.
 
-**Global gates (both lanes).** Mechanism-level only — the things the user has
-stated as mechanisms, which hold regardless of lane: synthetic-TTS narration
-(two-tier filter below), AI-generated imagery, `blocked_channel_ids`, obvious
-junk (non-Japanese unless clearly wanted, livestream VODs, pure music,
-misparses), the speech gate (4.5). These are the **only** vetoes allowed to
-touch an explore candidate.
+**Gates (drop on any).** Synthetic-TTS narration (the filter below),
+AI-generated imagery, `blocked_channel_ids`, non-Japanese, livestream VODs,
+pure music, no speech (4.5), horror, an episode of a daily show
+(`tools/daily.py`), a broadcast already in the ledger under another
+uploader.
 
-**Exploit lane** — score against the taste model (`ytSearch/DESIGN.md`):
+**Craft.** Made for a viewer or listener by someone with a reason to make
+it: a programme, a creator's video, an edited piece. Drop raw recordings of
+an event, the padded, the compilation, the one whose hook is only the
+title. Energy is not a criterion — loud and fast is as eligible as quiet.
+Being from an unfamiliar kind is never a reason to lower this bar.
 
-- **relevance** — title/channel/topic fit to what they rate high (use the *valid*
-  axes only — a censored `topic_pull` is not evidence about topic),
-- **presenter-fit** — does the candidate's channel/title match the rolled-up
-  taste-in-presenters (dialect, register, energy, delivery from the fingerprints)?
-  This is how an unknown channel earns a slot,
-- **follow pull** — `follow=more` channels get their own uploads + related surfaced
-  (manufactured repeat-exposure); a `block_overridden` channel is heavily
-  down-weighted but still eligible (Step 1),
-- **− expertise-redundancy** — down-rank domains tagged `already_knew` or rated low,
-- **− repetition** — don't stack one channel/format/topic; spread them,
-- **glance-fit** — does it read like something made with care by someone with
-  a reason to make it (vs rage-clickbait, brand-drama, overlong 総集編 unless
-  matched). Energy level is not a criterion: a loud, fast, high-production
-  creator is as eligible as a quiet one (2026-11-29 — the old wording, "calm,
-  curious, learnable", kept that whole kind out).
+**Label** each survivor for the draw the way curation would, reusing its
+vocabulary (`mix state` → `labels_in_use`; add a new label only when none
+fits): `genre`; `format` — the production as it actually is (`talking-head`
+= the person is on camera; `voiceover` = a voice over footage with nobody
+on camera; `live-action`, `radio`, `podcast`, …); `topics` — 2–5 tags, the
+same ones curation uses for that subject, so what he did with earlier
+videos on it carries over; `cast` — `single` | `duo` | `ensemble` |
+`narration`; `minutes`; and `audio` — true when it can be followed with the
+screen off. Label honestly, not hopefully: the model learns from these
+labels, and a mislabelled video teaches it the wrong thing twice (once
+when it is drawn, once when he deletes it).
 
-**Explore lane — taste-fit is forbidden as a criterion.** "Doesn't look like
-what they rate high" is a *disqualifying reason to drop an explore candidate*,
-never a valid one — absence of taste evidence is the point. Rank instead by:
-
-- **native-audience enjoyment** — view count (especially relative to the
-  channel's size), a format natives demonstrably watch for pleasure, a title
-  with a real hook rather than keyword soup,
-- **cluster spread** — round-robin so ≥3 distinct atlas clusters appear among
-  the explore picks; never two explore picks from one cluster,
-- **learnability floor** — prefer clear single/dual speakers over
-  crosstalk-by-design formats (mechanism, not taste: stated dislike),
-- **the ask's mood** — a fun ask ranks the funnier candidate up.
-
-**The re-skin test (quota enforcement).** Before counting a pick toward the
-explore quota, strip the label and ask: *is the core experience one of the rated
-veins?* A 団地 walk is walking; a 漁師 密着 is a singular-person doc; a 廃校
-exploration is ruins; a countryside-移住 vlog is day-in-the-life. If yes, it's
-an exploit pick wearing a costume — fine to include on merit, but it does not
-count toward the quota. The test is about the experience shape, not the topic
-noun.
-
-**Prefilter law.** When the pool is too big to eyeball and you script a triage:
-taste-scoring may only ever touch **exploit-lane** candidates. Explore
-candidates are triaged by junk-dropping + per-cluster round-robin (+ view count
-as a rough fun proxy) — nothing else. The 2026-07-26 pass converged exactly
-because a taste-vein-scored prefilter culled 3,243 candidates before judgment;
-the novel ones never reached the judge.
-
-Land on the requested count (default 6–8), quota satisfied.
+**What you cannot check before download.** You read captions and
+descriptions; you cannot hear the voice or see the picture. A grating
+voice or forty minutes of stock footage will get through sometimes. When
+it does and he deletes it, the model puts the miss mainly on that channel
+— not on the subject or the kind — because it is fitted jointly and his
+other videos of that kind say otherwise. Do not compensate by avoiding
+the kind.
 
 **Fetch once, then check (2026-11-29).** As soon as you have a longlist —
 before the speech gate, the coverage estimate or the audition — fetch
@@ -409,10 +358,9 @@ captions (the free ASR track Step 4.6 already fetches; the opening minutes and
 a stretch from the middle) and answer one question: *is this worth an hour of
 someone's attention?* — a person with something to say and the craft to say
 it, delivering what the title promises. Drop the thin, the padded, the
-compilation, the one whose hook is the title. An explore cluster earns a slot
-only through a specimen that passes; if none does, the cluster waits for a
-later pass. One line per pick on what you found. This is the difference
-between a harvest and a curation, and it applies to both lanes.
+compilation, the one whose hook is the title. A kind reaches the longlist
+only through a specimen that passes; if none does, it waits for a later pass. One line per pick on what you found. This is the difference
+between a harvest and a curation.
 
 **Synthetic-TTS voices are hard-filtered — and it's a two-tier filter you back
 up.** The user can't listen to the ゆっくり / VOICEROID / VOICEVOX / ずんだもん
@@ -447,8 +395,8 @@ contain Japanese speech to mine.** Wordless / music-only / ambient footage — a
 整地 (land-leveling) work video, a ジオラマ build, a pure-ambient 4K walk with no
 narration — can score perfectly on taste and still be a non-starter. Metadata
 alone can't tell (titles don't say "silent"), so this is a deterministic probe,
-not a judgment call. Run it on your **ranked shortlist** (a few more than the
-target, so drops don't leave you short) before writing the block:
+not a judgment call. Run it on the **longlist**, before the draw, so nothing
+silent can be drawn:
 
 ```sh
 $PY -m tools.harvest gate-speech <id> <id> <id> ...
@@ -464,7 +412,7 @@ ones to `status='no_speech'` (cached in `meta.speech`, so re-runs are free):
   uncertainty in the pick's line rather than vouching for it.
 
 Only present `ja` picks. If drops leave you under the count, pull the next
-candidates from the ranked pool and gate those too. (The signal: YouTube's ASR
+candidates from the pool and gate those too. (The signal: YouTube's ASR
 emits a `ja-orig` caption track / sets `language=ja` only when it actually hears
 Japanese — a plain `ja` auto-caption is just a translation, and manual `ja` subs
 can be uploader text on a silent video, so neither is trusted. Rare miss: a
@@ -518,30 +466,47 @@ How to use it:
   alongside high `pct` is the sweet spot: followable
   *and* still teaching. Present the % on every pick.
 - **Default / open pass**: still run it, still show `pct` on each pick's line, but
-  keep novelty the ranker — a fascinating 55% wildcard belongs in an open pass;
+  the draw decides — a fascinating 55% wildcard belongs in an open pass;
   it just belongs *labelled*.
 
-## Step 5 — take the picks (no questions)
+## Step 5 — the draw, then take the picks (no questions)
 
-Every pick is taken — the user typed `/recommend` to get watchable episodes, not
-a menu. **Never call AskUserQuestion anywhere in this skill.** For each pick:
+Write the vouched longlist to `<scratchpad>/candidates.json`:
+
+```json
+[{"id": "<video id>", "title": "…", "channel": "…", "channel_id": "…", "minutes": 42,
+  "genre": "documentary", "format": "live-action", "topics": ["fishing", "rural-japan"],
+  "cast": "narration", "audio": false}]
+```
+
+```sh
+$PY -m tools.mix choose --hours <H> --candidates <scratchpad>/candidates.json
+```
+
+It returns the slate — each pick with what was expected of it and why (the
+evidence it drew on), the hours, and both shelves after. **Take exactly
+that slate.** Do not swap, add, reorder or "fix" it; the only reason to
+remove a pick is a gate it turns out to fail (then remove it from the file
+and run `choose` again). If it stops short of the hours, the longlist ran
+out: harvest more and run it again. **Never call AskUserQuestion anywhere
+in this skill.** For each pick:
 
 ```sh
 $PY -m server.jobqueue enqueue "https://www.youtube.com/watch?v=<id>"   # idempotent
 $PY -m tools.harvest set-status <id> queued
 ```
 
-(Leave everything else `new` — it stays in the pool for next time. `dismissed`
-/ `presented` exist for passes where the user rejects or defers a pick later.)
+(Leave everything else `new` — it stays in the pool for next time.)
 
-Then **append the pass to the log** so Step 1.5 can rotate next time — one JSON
-line to `<work_dir>/recommend-log.jsonl`:
+Then append the pass to `<work_dir>/recommend-log.jsonl`, one JSON line:
 
 ```json
-{"date": "YYYY-MM-DD", "ask": "<the user's words, or \"bare /recommend\">", "mode": "open|topic|comprehensible",
- "explore_quota": "N of M", "explore_clusters": ["魚捌き", "クイズ対決", ...],
- "exploit_veins": ["singular-person doc", ...], "atlas_added": ["<new clusters, if any>"],
- "picks": [{"id": "...", "lane": "explore|exploit", "cluster": "...", "est": 0.73, "outcome": "queued"}]}
+{"date": "YYYY-MM-DD", "ts": "<ISO-8601 with timezone>", "ask": "<the user's words, or \"bare /recommend\">",
+ "mode": "open|topic|comprehensible", "hours_enqueued": 6.4,
+ "longlist": {"size": 41, "kinds": 14, "new_channels": 27, "by_edge": {"related": 24, "rss": 6, "search": 11}},
+ "atlas_added": ["<new kinds, if any>"],
+ "picks": [{"id": "...", "kind": "documentary/live-action", "shelf": "video", "found_by": "related|new",
+            "expected": 0.61, "est": 0.73, "minutes": 42, "outcome": "queued"}]}
 ```
 
 **Grow the atlas in the same step.** If you mapped new clusters this pass (Step
@@ -550,10 +515,9 @@ heading: name, one-line description of the experience, the search strings that
 worked (and any that returned junk — e.g. `ショートドラマ 一気見` is dubbed
 Chinese/AI drama), mood tag, and "First offered <date> (<episode_id>, est NN %)".
 
-Print the picks block for the user (it's informational now, not a question) —
-per pick: **title · channel**, the **lane** (explore names its atlas cluster;
-exploit names its evidence), **est. coverage** `~NN%`, a one-line *why*, and the
-URL. Frame explore picks as **experiments** whose ratings grow the map.
+Print the picks block for the user (informational, not a question) — per
+pick: **title · channel**, its kind and shelf, how it was found, **est.
+coverage** `~NN%`, the tool's one-line *why*, and the URL.
 
 **Enqueue-only mode.** When this skill runs as a subagent (e.g. /autopilot's
 recommend lane) or the ask says "just enqueue" / "don't curate", stop here and
@@ -564,9 +528,7 @@ report — the caller owns curation. Otherwise continue to Step 7.
 Don't stop to offer a taste.md rewrite. If `taste.md` is missing or its "as of"
 count is far behind `harvest seeds` (≥ ~60 new ratings), say so in one line of
 the final report so the user can ask for a refresh; never rewrite it unasked.
-Any rewrite (when asked) must keep the **"What this file cannot see"** section:
-taste.md describes the interior of the loop that produced it, its jurisdiction
-is the exploit lane only, and it must never be cited against an explore pick.
+`taste.md` is a record for people to read; nothing ranks against it.
 
 ## Step 7 — stage + curate (parallel Opus subagents, unattended)
 
@@ -634,10 +596,10 @@ episode: coverage, card count, anything notable). Act on red flags yourself:
 **7.5 Close.** When every agent has reported:
 1. Confirm all jobs are `staged` (`jobqueue list`) and every picks.json entry
    has english, notes, context and sentence_furigana (a quick Python check).
-2. Final report to the user: a table (episode · lane · coverage · cards), then
+2. Final report to the user: a table (episode · kind · found by · coverage · cards), then
    only what changes how they watch — the hardest episode (read its prep doc
    first), missing-dialogue / unfixable-ASR warnings, the shakiest cards, a
-   reminder that explore ratings are the high-value signal, and anything left
+   and anything left
    uncommitted. No questions at the end.
 3. If the batch taught a new gate hazard, add it to `CURATE_BRIEFING.md` so the
    next pass inherits it.
@@ -677,9 +639,10 @@ episode: coverage, card count, anything notable). Act on red flags yourself:
 | `gate-speech` → all `unknown` and a hand probe says `The page needs to be reloaded` / `n challenge solving failed`; Stage 1 downloads fail the same way | yt-dlp too old for YouTube's current player (2026-11-25: 2026.08.19 broke; the cookie jar looked guilty but wasn't) | `.venv/bin/python -m pip install -U "yt-dlp[default]"` (don't do it while a download is running: the binary swap fails in-flight jobs), then `jobqueue set-state <id> queued` for the failed jobs and re-run the gate with `--recheck` |
 | `estimate-coverage` → all `no_caption` | yt-dlp bot-check / IP flagged (caption fetch failing), not genuinely caption-less | same as above — the estimate can't vouch; fall back to judgment and say the number's missing, don't drop everything |
 | `estimate-coverage` `pct` reads implausibly low | raw-ASR bias (names/ASR-garble counted unknown) on a name-dense or noisy-audio video | expected floor behavior — the real coverage.json lands higher; note it, don't treat the estimate as the verdict |
-| an exploit pick turns out to be an episode already watched | the same broadcast reposted by a different uploader under a different title (2026-11-16: スナック ラジオ 11.14 by ラジオ +9 = ep 339 already rated via Tokyo Pod) — the ledger dedupes by video id, not by broadcast | before enqueuing a recurring radio show, match its air date / episode number against `rated[]` titles across *all* uploader channels, not just the one in hand |
+| a pick turns out to be an episode already watched | the same broadcast reposted by a different uploader under a different title (2026-11-16: スナック ラジオ 11.14 by ラジオ +9 = ep 339 already rated via Tokyo Pod) — the ledger dedupes by video id, not by broadcast | before enqueuing a recurring radio show, match its air date / episode number against `rated[]` titles across *all* uploader channels, not just the one in hand |
 | a pick fails Stage 1 (`failed` in the queue) | source gone / region-locked / download error | `set-status <id> dismissed`, report it, carry on with the rest of the batch — don't re-pick mid-batch |
 | a curate subagent reports a failure / didn't stage | gate tool error, ledger lock, GPU down | read its report; retry that one episode with a fresh agent once; if it fails again, leave it `curating` and name it in the final report |
 | a pick fails in `/immerse` later | source gone / region-locked / needs cookies | that's `/immerse`'s failure path, not this one — `set-status <id> dismissed` and move on |
-| the picks look like the last pass despite a novelty ask | taste leaked into the explore lane — taste-scored prefilter, taste-worded explore queries, or re-skins counted toward the quota | re-run Steps 1.5–4 explore-only: unsampled atlas clusters, verbatim atlas queries, taste-blind triage, re-skin test; check `recommend-log.jsonl` for cluster repeats |
-| explore picks keep rating ★1–2 on *mechanism* notes (silent, TTS, crosstalk) | the global gates are leaking, not taste failing | fix the gate (blocklist term, harder speech-gate), don't shrink the quota |
+| the slate is all one shape | the longlist was all one shape — the draw can only spread what it is given | rebuild the longlist per Step 2 (≥ 8 kinds, both shelves, mostly new channels) and run `mix choose` again |
+| picks keep being rejected on *mechanism* (silent, TTS, crosstalk) | the gates are leaking | fix the gate (blocklist term, harder speech gate); the draw cannot see mechanisms |
+| `mix choose` keeps taking a kind he is deleting | check `mix state`: is the evidence filed (curation writes genre/format; a pick deleted before curation is filed from `mix-picks.jsonl`)? | fix the filing, never add a rule here |

@@ -36,9 +36,35 @@ DENY=(
 # --chrome: a headless (-p) run is not given the Claude in Chrome tools
 # unless asked, even with them on by default for interactive sessions —
 # without it the newsroom's X lane falls back to Yahoo!リアルタイム/Togetter.
-CMD=(claude -p "/nightly" --chrome --permission-mode auto
+# --model opus: the lead must be Opus. Left on the session default (Fable) it
+# hit the Fable usage limit at 22:13 on 2026-11-30, the run exited, and the
+# exit killed the recommend agent before its picks were curated (12 videos
+# left at `prepared`).
+CMD=(claude -p "/nightly" --model opus --chrome --permission-mode auto
      --disallowedTools "${DENY[@]}"
      --output-format stream-json --verbose)
+
+# A -p run waits only 10 minutes after the lead's last turn for background
+# agents, then kills them. On 2026-12-02 the lead finished the news side at
+# 22:28 and ended its turn while the recommend agent was still curating; at
+# 22:38 the CLI killed it and its curate agents, leaving 7 picks `prepared`.
+# The recommend lane runs 1–3 h, so let background work finish (bounded at
+# 6 h — the lock below treats an 8 h run as crashed).
+export CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=$((6 * 3600 * 1000))
+
+# Second chance: YouTube jobs the run left `prepared`/`curating` (killed lane,
+# usage limit) get one follow-up run that only curates them to `staged`.
+SWEEP_PROMPT='Unattended curate sweep for the fullPipe Immersion Workstation, run by tools/nightly.sh after the /nightly run. Never ask anything. Run `.venv/bin/python -m server.jobqueue list` and take every job whose id starts with yt_ and whose state is prepared or curating. For each: set-state <id> curating, then spawn one Opus curate subagent per episode (all in parallel) using the prompt template in skills/autopilot/SKILL.md step 2a, plus: read skills/recommend/CURATE_BRIEFING.md in full, and keep scratch files in a per-episode subdir of the scratchpad. Wait for every subagent; report each episode as staged or failed with the reason. Touch nothing else.'
+SWEEP=(claude -p "$SWEEP_PROMPT" --model opus --permission-mode auto
+       --disallowedTools "${DENY[@]}"
+       --output-format stream-json --verbose)
+
+leftover() {   # count YouTube jobs stuck before `staged`
+  "$PY" -c "
+import os, sqlite3
+c = sqlite3.connect('file:' + os.path.expanduser('~/immersion/queue.db') + '?mode=ro', uri=True)
+print(c.execute(\"select count(*) from jobs where id like 'yt\\_%' escape '\\\\' and state in ('prepared','curating')\").fetchone()[0])" 2>/dev/null || print 0
+}
 
 if [[ "${1:-}" == "--dry" ]]; then
   print -r -- "day:  $DAY"
@@ -74,6 +100,13 @@ print -r -- "$(date +%FT%T) start $DAY" >> "$OUT/launcher.log"
 caffeinate -i -s "${CMD[@]}" >> "$OUT/$DAY.jsonl" 2>> "$OUT/$DAY.err"
 rc=$?
 print -r -- "$(date +%FT%T) end $DAY rc=$rc" >> "$OUT/launcher.log"
+
+n=$(leftover)
+if (( n > 0 )); then
+  print -r -- "$(date +%FT%T) sweep $DAY: $n video(s) left before staged" >> "$OUT/launcher.log"
+  caffeinate -i -s "${SWEEP[@]}" >> "$OUT/$DAY.sweep.jsonl" 2>> "$OUT/$DAY.err"
+  print -r -- "$(date +%FT%T) sweep end $DAY rc=$? left=$(leftover)" >> "$OUT/launcher.log"
+fi
 
 # safety net: no edition for today, or one with neither items nor a status
 # line → say so on the phone

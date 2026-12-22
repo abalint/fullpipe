@@ -274,6 +274,25 @@ on the printed words; comicReader's reading modes (RTL / LTR / vertical) and
 continuous scrolling, remembered per series (MANGA.md "The reader").
 Swipe-delete on a volume is phone-local, like series.
 
+## Games — visual novels (2026-12-21)
+
+`tools/game.py` turns a visual novel's script into episodes, one per in-game
+day (`game://<slug>/<day>` → `game_<slug>_d<nn>`, kind `game`), on a page clock
+like manga. `GET /game/{id}` serves the page → message → sentence map. On the
+phone the Games tab launches the engine full screen in the app's own process
+(`GameActivity`, from the local-only module `../gameEngine`; without that
+folder the app builds the same, minus games). Over it lies `game.html`
+(`src/game-overlay.ts`), a transparent page on the app's origin, so marks,
+lookups and the outbox are the app's own. The engine reports each character as
+script message + offset; `src/game-map.ts` turns that into words; the engine
+draws them in the colours it is told. Time is a `game` sitting whose `played`
+spans cover only lines that appeared. Back closes the popup, then returns to
+the app with the game paused.
+
+The game's files go in `Android/data/app.fullpipe.mobile/files/games/<slug>/`.
+The app must create that folder (open the Games tab once), then `adb push`:
+a folder made by adb is unreadable to the app. Saves sit in `fsnr-saves/` there.
+
 ## Series — box sets from the media server (2026-09-04; moved off the desktop 2026-09-14)
 
 `tools/series.py` (the `/series` skill) ingests already-downloaded shows from

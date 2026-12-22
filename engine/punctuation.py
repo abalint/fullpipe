@@ -80,7 +80,12 @@ def get_language_config(display_name):
     """Return sentence-punctuation config for a language display name."""
     if display_name in CJK_LANGUAGES:
         return {
-            "sentence_enders": r'[。！？.!?」]\s*$',
+            # An ASCII "." ends a sentence only when no letter or digit
+            # touches it: "23.5センチ", "0.6度", "乗り換え.com", "R.I.J." and a
+            # block ending "長さが23." stay whole (2026-12-01: 6 of 12
+            # episodes had decimals/abbreviations split into sentences).
+            # Japanese sentences end in 。 — the gate never relies on ".".
+            "sentence_enders": r'(?:[。！？!?」]|(?<![A-Za-z0-9])\.(?![A-Za-z0-9]))\s*$',
             "sentence_punct": r'[。！？.!?」]',
             "punct_chars": set('。！？.!?'),
             "punctuation_prompt": _CJK_PROMPT.replace("{LANGUAGE}", display_name),

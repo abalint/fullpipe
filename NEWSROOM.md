@@ -178,6 +178,21 @@ is decided.
 
 ## Learning from behaviour (started 2026-11-29)
 
+**2026-12-10 — the picker now runs on it.** Until this date the behaviour
+below was only *read* by the judge, through `engage recent` and the prose
+digest in `taste.md`; picks were made in two lanes with a quota and
+"standing lanes" per stated interest. That is gone. `tools/mix.py` turns
+every sent video into a reward (thumb, replay, finish, drop, delete), files
+it under genre / format / channel / audio-or-video / how it was found /
+look-alike titles with a 21-day half-life, and draws each slate by Thompson
+sampling with diminishing returns per kind and channel (unwatched stock
+counts as already taken) over an audio shelf and a video shelf. The judge
+in `/recommend` only vouches for quality and labels. New material comes
+first from the related rail of liked videos (a sideways step); on the
+record so far a new channel found that way was rejected 0 of 9 times, one
+found by keyword search 43 % of 123. `python -m tools.mix state` shows what
+it believes; `backtest` checks it against what then happened.
+
 The user's requirement for recommendations, in his words: an endless stream
 of enjoyable content, imperceptible to him, that learns from constant
 activity and keeps experimenting with lanes — not rules about kinds ("no
@@ -290,6 +305,11 @@ Built (2026-11-28):
   moves from the pipeline to the server to the phone; staged clips download
   themselves in the background. Clips are kept out of the front page's 動画
   list and folded into one collapsed "News clips" section on the Queue tab.
+  **Back to back (2026-12-05, mobile `newsclips.ts`):** a news clip rolls on
+  (end card, autoplay, ⏩) only to the next news clip on the phone, and the
+  one left behind is deleted at once — phone file and server row, its
+  sitting and marks flushing ahead of the DELETE — instead of waiting for
+  the overnight sweep; the article's footer then reads 🎬 見た.
 - **動画 on the front page** (2026-11-29): every ready, unwatched video —
   curated YouTube picks and box sets — listed under the day's articles
   with the Queue tab's own rows.

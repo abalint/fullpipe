@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from engine.downloader import _extract_video_id  # noqa: E402
 from engine.local_file import generate_local_file_id, is_local_file  # noqa: E402
 from tools.pages import page_episode_id  # noqa: E402
+from tools.game import game_episode_id  # noqa: E402
 from tools.manga import manga_episode_id  # noqa: E402
 from tools.series import series_episode_id  # noqa: E402
 
@@ -85,6 +86,9 @@ def derive_job_id(source):
     manga_id = manga_episode_id(source)
     if manga_id:
         return manga_id
+    game_id = game_episode_id(source)
+    if game_id:
+        return game_id
     if is_local_file(source):
         return generate_local_file_id(source)
     page_id = page_episode_id(source)
@@ -117,6 +121,7 @@ def job_kind(job_id):
     'news' (a front-page item, tools.news — never a queue row, but its
     episode id reaches /taps and /watched like any other) · 'chat' (an AI
     chat conversation's replies, tools.chat — no queue row either) ·
+    'game' (a scene script of a visual novel, tools.game) ·
     'episode' (everything that plays)."""
     if job_id.startswith("page_"):
         return "page"
@@ -126,12 +131,14 @@ def job_kind(job_id):
         return "news"
     if job_id.startswith("chat_"):
         return "chat"
+    if job_id.startswith("game_"):
+        return "game"
     return "episode"
 
 
 def is_text_kind(job_id):
     """Read, not played: no video, no cards, no card selection on taps."""
-    return job_kind(job_id) in ("page", "manga", "news", "chat")
+    return job_kind(job_id) in ("page", "manga", "news", "chat", "game")
 
 
 def enqueue(conn, source, *, title=None, series=None, series_title=None, ep_no=None,

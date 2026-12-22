@@ -175,6 +175,143 @@ def episode_phrases(coverage, curate, live=None):
 _request_conns = contextvars.ContextVar("fullpipe_request_conns", default=None)
 
 
+class _PurgeHandle:
+    """What tests join on: set once the episode's ledger unwind has run."""
+
+    def __init__(self):
+        self._done = threading.Event()
+
+    def join(self, timeout=None):
+        self._done.wait(timeout)
+
+
+class _Purger:
+    """The ONE thread that writes deletes into the ledger. DELETE /jobs only
+    removes files and the queue row and hands the episode here; this thread
+    records the `removed` behaviour event and unwinds the evidence
+    (ledgerctl.purge_episode) — everything waiting at once in one pass, with
+    a single projection recompute at the end instead of one per episode.
+    Serial by design: concurrent unwinds fought over the write lock and lost
+    ("database is locked"), leaving deleted episodes' evidence behind.
+
+    Durable: what is still owed is kept in <work_dir>/pending_purges.json, so
+    an unwind that keeps losing the lock to another writer (a curate run, a
+    close-out) is retried a minute later instead of dropped, and a restart
+    picks up where the last process stopped."""
+
+    RETRY_S = 60
+
+    def __init__(self, cfg):
+        import queue as _queue
+        self.cfg = cfg
+        self.q = _queue.Queue()
+        self.handles = {}
+        self._thread = None
+        self._lock = threading.Lock()
+        self._file = Path(cfg["work_dir"]) / "pending_purges.json"
+        self._owed = self._load()  # episode_id → behaviour snapshot (or None)
+        for ep, behavior in list(self._owed.items()):
+            self.submit(ep, behavior, persist=False)
+
+    def _load(self):
+        try:
+            return json.loads(self._file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _save(self):
+        with self._lock:
+            owed = dict(self._owed)
+        try:
+            tmp = self._file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(owed, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self._file)
+        except OSError as e:
+            print(f"pending purges not saved: {e}", file=sys.stderr)
+
+    def submit(self, ep, behavior=None, persist=True):
+        h = self.handles.get(ep) or _PurgeHandle()
+        self.handles[ep] = h
+        if persist:
+            with self._lock:
+                self._owed[ep] = behavior
+            self._save()
+        self.q.put((ep, behavior, h))
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._run, name="ledger-purge",
+                                                daemon=True)
+                self._thread.start()
+
+    def _run(self):
+        import queue as _queue
+        while True:
+            batch = [self.q.get()]
+            time.sleep(0.5)  # let a burst of deletes land in the same pass
+            while True:
+                try:
+                    batch.append(self.q.get_nowait())
+                except _queue.Empty:
+                    break
+            seen, uniq = set(), []
+            for item in batch:
+                if item[0] not in seen:
+                    seen.add(item[0])
+                    uniq.append(item)
+            retry = self._pass(uniq)
+            if retry:
+                threading.Timer(self.RETRY_S, lambda r=retry: [self.q.put(x) for x in r]).start()
+
+    def _pass(self, batch):
+        """Unwind a batch; returns the items that lost the lock (retry later)."""
+        conn = lc.open_db(self.cfg["ledger_db"])
+        done, retry = [], []
+        try:
+            for item in batch:
+                ep, behavior, _ = item
+                try:
+                    if behavior is not None:
+                        lc.record_behavior(conn, "removed", ep, behavior)
+                        # recorded: never record it twice on a retry
+                        with self._lock:
+                            if ep in self._owed:
+                                self._owed[ep] = None
+                        item = (ep, None, item[2])
+                    lc.purge_episode(conn, ep, recompute=False)
+                    done.append(item)
+                except Exception as e:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+                    if "locked" in str(e):
+                        retry.append(item)
+                    else:  # a real error: report it, don't loop on it
+                        print(f"ledger purge {ep} failed: {str(e)[:200]}", file=sys.stderr)
+                        done.append(item)
+            if done:
+                try:
+                    lc.promote(conn)
+                except Exception as e:
+                    # the unwinds are committed; the next pass's promote heals it
+                    print(f"ledger promote after purge failed: {str(e)[:200]}", file=sys.stderr)
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        with self._lock:
+            for ep, _, _ in done:
+                self._owed.pop(ep, None)
+        self._save()
+        for _, _, h in done:
+            h._done.set()
+        if retry:
+            print(f"ledger purge: {len(retry)} waiting on the lock, retry in "
+                  f"{self.RETRY_S}s", file=sys.stderr)
+        return retry
+
+
 def create_app(cfg, start_worker=True):
     token = cfg.get("server", {}).get("token", "")
 
@@ -484,18 +621,25 @@ def create_app(cfg, start_worker=True):
         q.set_passive(conn, job["id"], passive)
         return q.get_job(conn, job["id"])
 
-    @app.delete("/jobs/{id_}", dependencies=[Depends(auth)])
-    def delete_job(id_: str, force: bool = False):
+    def _delete_one(id_, force=False):
         """Remove a job and all its artifacts: episode dir (video, transcript,
         coverage, prep, clips), the cached source download, the queue row, and
         — unless the episode was fully pipelined (watched) — its ledger
         footprint. Watched episodes retain their lemma evidence and Anki
         cards; only the files and the queue row go.
 
-        Series episodes (tools.series) are refused without ?force=true: the
+        Series episodes (tools.series) are refused without force: the
         phone's swipe-delete on them is local-only (free the phone, keep the
         PC's derived data for a rewatch); a real removal is the PC-side
-        `tools.series remove`."""
+        `tools.series remove`.
+
+        Only reads and file removal happen here. Every ledger WRITE (the
+        `removed` behaviour event, the unwind) goes to the one purge worker:
+        a ledger write on the request path waits out any unwind in progress
+        (the projection recompute holds the write lock 6–7 s), and the phone
+        cuts every call at 6 s — deleting two rows in a row used to time out,
+        and parallel per-delete unwind threads failed with "database is
+        locked", leaving the deleted episodes' evidence behind."""
         job = get_job_or_404(id_)
         if job.get("series") and not force:
             raise HTTPException(
@@ -509,59 +653,62 @@ def create_app(cfg, start_worker=True):
                 409, "cards are being pushed to Anki — wait for the close-out to finish")
         ep = job["episode_id"]
         # a delete is behaviour worth keeping: note what this was and how far
-        # it got BEFORE the unwind erases an unwatched episode's row
+        # it got BEFORE the unwind erases an unwatched episode's row (a read —
+        # WAL readers never wait on the writer)
+        behavior = None
         try:
-            lconn = ledger_conn()
-            lc.record_behavior(lconn, "removed", ep, {
-                **lc.episode_snapshot(lconn, ep),
-                "state": job["state"], "light": bool(job.get("light")),
-                "job_title": job.get("title")})
+            behavior = {**lc.episode_snapshot(ledger_conn(), ep),
+                        "state": job["state"], "light": bool(job.get("light")),
+                        "job_title": job.get("title")}
         except Exception as e:  # never block a delete on bookkeeping
-            print(f"behaviour log (removed {ep}) failed: {str(e)[:200]}", file=sys.stderr)
+            print(f"behaviour snapshot (removed {ep}) failed: {str(e)[:200]}", file=sys.stderr)
         files_removed = 0
         d = episode_dir(cfg, ep)
         if d.exists():
             files_removed += sum(1 for p in d.rglob("*") if p.is_file())
-            shutil.rmtree(d)
+            shutil.rmtree(d, ignore_errors=True)
         # cached source download (yt_<vid> → downloads/<vid>.*). Local-file
         # sources are the user's own files — never touched.
         if ep.startswith("yt_"):
             for p in downloads_dir(cfg).glob(f"{ep[3:]}.*"):
-                p.unlink()
+                p.unlink(missing_ok=True)
                 files_removed += 1
         q.delete_job(queue_conn(), job["id"])
         durations.pop(ep, None)
         comps.pop(ep, None)
-        # The ledger unwind ends in promote() — a full projection recompute,
-        # 6–7 s on the live ledger (2026-10-14) — so it runs off the request
-        # thread like the close-out does. The phone cuts every call at 6 s and
-        # was reporting "server unreachable" on deletes that had in fact gone
-        # through (the row and files are already gone by here; the ledger
-        # catches up seconds later).
-        t = threading.Thread(target=_purge_ledger, args=(ep,),
-                             name=f"purge-{ep}", daemon=True)
-        purges[ep] = t
-        t.start()
+        purger.submit(ep, behavior)
         return {"deleted": job["id"], "episode_id": ep,
                 "files_removed": files_removed, "ledger": "pending"}
 
-    purges = {}  # episode_id → Thread; lets tests join the ledger unwind
-    app.state.purges = purges
+    @app.delete("/jobs/{id_}", dependencies=[Depends(auth)])
+    def delete_job(id_: str, force: bool = False):
+        return _delete_one(id_, force)
 
-    def _purge_ledger(ep):
-        """The slow tail of DELETE /jobs: unwind the episode's ledger footprint
-        on its own thread-bound handle (ledgerctl.purge_episode decides what
-        stays — played exposures, ratings, watched history)."""
-        lconn = lc.open_db(cfg["ledger_db"])
-        try:
-            lc.purge_episode(lconn, ep)
-        except Exception as e:
-            print(f"ledger purge {ep} failed: {str(e)[:200]}", file=sys.stderr)
-        finally:
+    @app.post("/jobs/delete", dependencies=[Depends(auth)])
+    def delete_jobs(body: dict):
+        """Delete several jobs in one call (the phone's multi-select).
+        {"ids": [...], "force": false} → {"results": [{id, ok, status,
+        detail}]}. One row's refusal never stops the rest; a row already gone
+        (404) counts as done. The ledger unwinds for the whole batch run
+        together after the answer, with one projection recompute."""
+        ids = body.get("ids") or []
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            raise HTTPException(400, "ids must be a list of job ids")
+        force = bool(body.get("force"))
+        results = []
+        for id_ in ids:
             try:
-                lconn.close()
-            except Exception:
-                pass
+                r = _delete_one(id_, force)
+                results.append({"id": id_, "ok": True, "status": 200,
+                                "files_removed": r["files_removed"]})
+            except HTTPException as e:
+                results.append({"id": id_, "ok": e.status_code == 404,
+                                "status": e.status_code, "detail": e.detail})
+        return {"results": results}
+
+    purger = _Purger(cfg)
+    app.state.purger = purger
+    app.state.purges = purger.handles  # episode_id → handle with .join(); tests wait on it
 
     # --- staged artifacts --------------------------------------------------------
 
@@ -696,6 +843,17 @@ def create_app(cfg, start_worker=True):
         path = episode_dir(cfg, episode_id) / "manga.json"
         if not path.exists():
             raise HTTPException(404, f"no staged manga volume for {episode_id}")
+        return read_json(path)
+
+    @app.get("/game/{episode_id}", dependencies=[Depends(auth)])
+    def get_game(episode_id: str):
+        """One scene script of a visual novel (tools.game): per page its
+        messages (the engine's ids) and which characters belong to which
+        sentence of /transcript — how the phone goes from a character on the
+        game's screen to a word."""
+        path = episode_dir(cfg, episode_id) / "game.json"
+        if q.job_kind(episode_id) != "game" or not path.exists():
+            raise HTTPException(404, f"no game script for {episode_id}")
         return read_json(path)
 
     @app.get("/manga/{episode_id}/page/{name}")

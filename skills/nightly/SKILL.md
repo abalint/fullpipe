@@ -56,6 +56,20 @@ $PY -m tools.stock --brief
 
 ## Step 1 — start both lanes at once
 
+**Daily shows first** (a standing order, not a pick — the user wants the
+newest episode of each, every day, whatever the stock says):
+
+```sh
+$PY -m tools.daily enqueue     # each show's newest episode (today: OK!Cozy up!)
+```
+
+Each one it enqueues (`created: true`) or finds still `prepared` is part of
+tonight's video work: it gets a curate subagent like any other prepared
+episode and must end `staged`. When there is no new episode tonight
+(weekend, holiday) and the newest is already watched, the tool takes the
+newest unwatched one from the backlog instead (`backlog: true`) — curate it
+the same way. Nothing unwatched left in the feed is fine: note it and carry on.
+
 **Video lane.** Follow `skills/autopilot/SKILL.md` for one tick: measure,
 and when it says to act, spawn its recommend subagent (which runs
 `/recommend` end to end — every pick `staged`) and curate anything already

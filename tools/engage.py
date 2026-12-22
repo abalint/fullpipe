@@ -146,6 +146,7 @@ def outcomes(conn, kinds=("youtube",)):
             "skipped_out_at": min((f for f in skips.get(ep_id, ()) if f is not None), default=None),
             "picked": picked.get(ep_id, 0),
             "passed_over": passed.get(ep_id, 0),
+            "removed": bool(rm),
             "removed_unwatched": bool(rm) and not started,
             "t": _ts(e["processed_at"]) or (_ts(rm[0]) if rm else None),
         })

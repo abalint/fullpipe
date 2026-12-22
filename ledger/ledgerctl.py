@@ -794,8 +794,13 @@ def record_curation(conn, episode_id, curation):
 # exposures and the finished marker), tallied on its own — and writing on
 # the Journal tab (2026-10-11): output time, wall-clock on the page, no
 # episode and no exposure credit, tallied on its own.
-VIEW_KINDS = ("watch", "listen", "read", "write")
-ACTIVE_VIEW_KINDS = ("watch", "read")
+# Playing (2026-12-21) is a visual novel on the phone (tools.game): active,
+# credited by the screens of text shown, page by page like a reader.
+VIEW_KINDS = ("watch", "listen", "read", "write", "game")
+ACTIVE_VIEW_KINDS = ("watch", "read", "game")
+# Sittings on a page clock (page_secs of pseudo-time per page): progress is
+# the share of pages shown, never wall-clock over length.
+PAGED_VIEW_KINDS = ("read", "game")
 # Where a session came from: recorded by the app's player/service, typed in
 # by hand on the Progress tab (listening done outside the app), or imported
 # from the pre-app spreadsheet (tools/import_tracker_pdf.py).
@@ -807,16 +812,17 @@ SUB_MODES = ("on", "kw", "off", "audio")
 # Where a word was met when it was looked up or marked (claim / lookup
 # context.mode): a player state, the Listen tab, a 5ch page, the prep doc,
 # a manga page in the reader.
-ENCOUNTER_MODES = SUB_MODES + ("listen", "page", "prep", "manga")
+ENCOUNTER_MODES = SUB_MODES + ("listen", "page", "prep", "manga", "game")
 # The three media a word is met in (2026-09-22 — per-medium stats): watching
 # (the player in any subtitle state, the 🎧 handoff, the prep doc), reading
 # (the manga reader, 5ch pages) and listening (the Listen tab). A sitting
 # carries it as its kind; an encounter mode maps onto it; an episode with no
 # sitting on record takes its kind's medium (manga / page rows are read).
-MEDIA = ("watch", "read", "listen")
+MEDIA = ("watch", "read", "listen", "game")
 MEDIUM_OF_MODE = {"on": "watch", "kw": "watch", "off": "watch", "audio": "watch",
                   "prep": "watch", "unknown": "watch",
-                  "listen": "listen", "manga": "read", "page": "read", "read": "read"}
+                  "listen": "listen", "manga": "read", "page": "read", "read": "read",
+                  "game": "game"}
 READ_EPISODE_KINDS = ("manga", "page", "news", "chat")  # chat = the AI chat's replies (tools.chat)
 # Marks made outside any medium: a list review (POST /lists/mark), the
 # confirm queue, a bulk import. They show up beside the media in query_media.
@@ -825,7 +831,10 @@ OFF_MEDIUM_CHANNELS = ("list", "confirm", "import")
 
 def episode_medium(kind):
     """The medium an episode's exposures are met in when no sitting says
-    otherwise: manga volumes and 5ch pages are read, everything else watched."""
+    otherwise: manga volumes and 5ch pages are read, visual novels played,
+    everything else watched."""
+    if kind == "game":
+        return "game"
     return "read" if kind in READ_EPISODE_KINDS else "watch"
 
 
@@ -992,15 +1001,15 @@ def record_view_session(conn, session):
         played = clean or None
     if conn.execute("SELECT 1 FROM view_sessions WHERE id = ?", (sid,)).fetchone():
         return {"id": sid, "duplicate": True}
-    conn.execute(
-        "INSERT INTO view_sessions (id, episode_id, title, kind, day, start, secs, "
+    cur = conn.execute(  # OR IGNORE: the app and its game screen may flush the same row at once
+        "INSERT OR IGNORE INTO view_sessions (id, episode_id, title, kind, day, start, secs, "
         "reached, duration, source, modes, played, received_at) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (sid, ep, title, kind, day, start, secs, reached, duration, source,
          json.dumps(modes) if modes else None, json.dumps(played) if played else None,
          now_iso()))
     conn.commit()
-    return {"id": sid, "duplicate": False}
+    return {"id": sid, "duplicate": cur.rowcount == 0}
 
 
 def delete_view_session(conn, sid):
@@ -1143,7 +1152,7 @@ def load_coverage(conn):
     out = {}
     for r in conn.execute(
             "SELECT episode_id, kind, secs, reached, duration, modes, played FROM view_sessions "
-            "WHERE source = 'app' AND kind IN ('watch', 'read')"):
+            "WHERE source = 'app' AND kind IN ('watch', 'read', 'game')"):
         ep = r["episode_id"]
         c = out.setdefault(ep, {"ranges": [], "plays": 0.0, "modes": {}, "_uniform": 0.0})
         dur = r["duration"] or durations.get(ep)
@@ -1168,10 +1177,10 @@ def load_coverage(conn):
                 modes = json.loads(r["modes"])
             except ValueError:
                 modes = None
-        if r["kind"] == "read":
+        if r["kind"] in PAGED_VIEW_KINDS:
             # the reader has no subtitle state: its seconds are "read", so a
             # word's sightings in a manga volume tally apart from the player's
-            c["modes"]["read"] = c["modes"].get("read", 0.0) + float(r["secs"])
+            c["modes"][r["kind"]] = c["modes"].get(r["kind"], 0.0) + float(r["secs"])
         elif modes:
             for m, secs in modes.items():
                 if m in SUB_MODES and isinstance(secs, (int, float)):
@@ -1248,7 +1257,7 @@ def query_view_totals(conn):
             "SELECT day, kind, SUM(secs) AS secs FROM view_sessions "
             "GROUP BY day, kind ORDER BY day DESC"):
         out.setdefault(r["day"], {"day": r["day"], "watch": 0.0, "listen": 0.0, "read": 0.0,
-                                  "write": 0.0})
+                                  "write": 0.0, "game": 0.0})
         out[r["day"]][r["kind"]] = round(r["secs"], 1)
     return list(out.values())
 
@@ -1533,7 +1542,7 @@ def episode_snapshot(conn, episode_id):
     return snap
 
 
-def purge_episode(conn, episode_id):
+def purge_episode(conn, episode_id, recompute=True):
     """Unwind an episode's ledger footprint: evidence (inert exposures,
     pre-watch taps), minted-card records, tap batches, the episodes row —
     then recompute the projection so nothing stale survives.
@@ -1549,7 +1558,10 @@ def purge_episode(conn, episode_id):
     A RATED-but-unwatched episode keeps its episodes row: the rating is
     taste data the user chose to record (typically a dislike, followed by a
     discard), and losing it would defeat the point of rating before
-    deleting. Everything knowledge-side still unwinds."""
+    deleting. Everything knowledge-side still unwinds.
+
+    `recompute=False` skips the closing projection recompute (promote) — for
+    a caller purging several episodes in a row that runs it once at the end."""
     row = conn.execute(
         "SELECT watched, rating FROM episodes WHERE id = ?",
         (episode_id,)).fetchone()
@@ -1567,7 +1579,8 @@ def purge_episode(conn, episode_id):
             "DELETE FROM lemmas WHERE kind = 'word' AND "
             "lemma NOT IN (SELECT DISTINCT lemma FROM evidence)").rowcount
         conn.commit()
-        promote(conn)
+        if recompute:
+            promote(conn)
         return {"purged": "played", "evidence": len(dead), "retained": len(rows) - len(dead),
                 "lemma_rows": orphaned, "rating_retained": row["rating"] is not None}
     if row and row["watched"]:
@@ -1591,7 +1604,8 @@ def purge_episode(conn, episode_id):
         "lemma NOT IN (SELECT DISTINCT lemma FROM evidence)"
     ).rowcount
     conn.commit()
-    promote(conn)  # heal counts/statuses that leaned on the purged evidence
+    if recompute:
+        promote(conn)  # heal counts/statuses that leaned on the purged evidence
     return {"purged": True, "evidence": ev, "cards": cards,
             "lemma_rows": orphaned, "rating_retained": rating_retained}
 
@@ -2166,8 +2180,10 @@ def _first_mode(cov, e, ep_kinds):
     were the reader's (or, with no sittings, when the episode is a manga /
     page row), else the player's."""
     if cov and cov.get("modes"):
-        return "read" if set(cov["modes"]) == {"read"} else "on"
-    return "read" if episode_medium((ep_kinds or {}).get(e["episode_id"])) == "read" else "on"
+        only = set(cov["modes"])
+        return next(iter(only)) if len(only) == 1 and only <= set(PAGED_VIEW_KINDS) else "on"
+    medium = episode_medium((ep_kinds or {}).get(e["episode_id"]))
+    return medium if medium in PAGED_VIEW_KINDS else "on"
 
 
 def _judge(evs, theta, spread_needed, in_anki_known=False, plays=None, pos=None,
@@ -2225,10 +2241,10 @@ def _judge(evs, theta, spread_needed, in_anki_known=False, plays=None, pos=None,
         if total > 0:
             for m, secs in modes.items():
                 by_mode[m] = by_mode.get(m, 0.0) + credit * secs / total
-        elif episode_medium((ep_kinds or {}).get(e["episode_id"])) == "read":
+        elif (medium := episode_medium((ep_kinds or {}).get(e["episode_id"]))) in PAGED_VIEW_KINDS:
             # a manga volume / page with no sitting on record (the legacy
             # finished-flag path): still read, never "unknown" player state
-            by_mode["read"] = by_mode.get("read", 0.0) + credit
+            by_mode[medium] = by_mode.get(medium, 0.0) + credit
         else:
             by_mode["unknown"] = by_mode.get("unknown", 0.0) + credit
     seen_read = by_mode.get("read", 0.0)
@@ -2236,8 +2252,8 @@ def _judge(evs, theta, spread_needed, in_anki_known=False, plays=None, pos=None,
     # exposure's medium (evs arrive in ts order); passive-only → listen
     first_medium = None
     for e in active_exposures:
-        first_medium = "read" if MEDIUM_OF_MODE.get(
-            _first_mode((coverage or {}).get(e["episode_id"]), e, ep_kinds)) == "read" else "watch"
+        first_medium = MEDIUM_OF_MODE[
+            _first_mode((coverage or {}).get(e["episode_id"]), e, ep_kinds)]
         break
     seen_passive = 0.0
     for e in evs:
@@ -2577,7 +2593,7 @@ def episode_plays(conn):
             "SELECT episode_id, kind, secs, duration, modes, played FROM view_sessions "
             "WHERE source = 'app'"):
         dur = r["duration"] or durations.get(r["episode_id"])
-        if r["kind"] == "read" and dur and dur > 0 and r["played"]:
+        if r["kind"] in PAGED_VIEW_KINDS and dur and dur > 0 and r["played"]:
             # a read sitting's clock is pseudo-time (page_secs per page), so
             # wall-clock over it measures reading speed, not progress: a fast
             # reader finished every page at ~0.8 "plays". Credit the share of
@@ -3299,7 +3315,8 @@ def query_media(conn, since_days=30):
     sittings, hours, episodes — the time log (every source; `episodes` =
       distinct episodes the app recorded a sitting on).
     words_seen — token sightings credited to the medium (watch = seen_active
-      minus the reader's share, read = seen_read, listen = seen_passive).
+      minus the reader's and the games' shares, read = seen_read, listen =
+      seen_passive, game = the "game" share of seen_by_mode).
     unique_words / only_here / unique_known — distinct words met there; met
       there and nowhere else; met there and now known.
     first_met / first_met_known — words whose first credited sighting was in
@@ -3354,10 +3371,11 @@ def query_media(conn, since_days=30):
 
     looked_up = {m: set() for m in MEDIA}
     for r in conn.execute(
-            "SELECT lemma, status, seen_active, seen_read, seen_passive, lookups_by_mode, "
+            "SELECT lemma, status, seen_active, seen_read, seen_passive, seen_by_mode, lookups_by_mode, "
             "first_medium FROM lemmas WHERE kind = 'word'"):
-        seen = {"watch": max(0, (r["seen_active"] or 0) - (r["seen_read"] or 0)),
-                "read": r["seen_read"] or 0, "listen": r["seen_passive"] or 0}
+        played = json.loads(r["seen_by_mode"]).get("game", 0) if r["seen_by_mode"] else 0
+        seen = {"watch": max(0, (r["seen_active"] or 0) - (r["seen_read"] or 0) - played),
+                "game": played, "read": r["seen_read"] or 0, "listen": r["seen_passive"] or 0}
         met_in = [m for m in MEDIA if seen[m] > 0]
         for m in met_in:
             media[m]["words_seen"] += seen[m]

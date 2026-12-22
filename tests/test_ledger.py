@@ -1610,13 +1610,13 @@ class JournalReviewTest(unittest.TestCase):
         self.assertEqual(r, {"id": "w1", "duplicate": False})
         self.assertEqual(lc.query_view_totals(self.conn),
                          [{"day": "2026-10-11", "watch": 0.0, "listen": 0.0, "read": 0.0,
-                           "write": 900.0}])
+                           "write": 900.0, "game": 0.0}])
         lc.record_journal_entry(self.conn, {
             "id": "j2", "text": "二つ目　の 日記\nです", "created_at": "2026-10-11T10:00:00Z",
             "updated_at": "2026-10-11T10:00:00Z"})
         lc.record_journal_review(self.conn, "j1", {"text": "今日雨だね。", "notes": ""})
         m = lc.query_media(self.conn)["media"]
-        self.assertEqual(set(m), {"watch", "read", "listen", "write"})
+        self.assertEqual(set(m), {"watch", "read", "listen", "write", "game"})
         w = m["write"]
         self.assertEqual((w["sittings"], w["hours"], w["app_hours"]), (1, 0.2, 0.2))
         self.assertEqual((w["entries"], w["chars_written"], w["reviewed"]), (2, 5 + 8, 1))

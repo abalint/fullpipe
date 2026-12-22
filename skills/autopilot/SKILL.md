@@ -49,8 +49,10 @@ this skill — they stay manual.
 $PY -m tools.stock            # JSON; `--brief` for the one-liner
 ```
 
-Read `hours`, `verdict`, `to_curate`, `deficit_hours`, `picks_needed`,
-`failed`, `server_up`. If `verdict.act` is false: print the `--brief` line and
+Read `hours`, `shelves` (unwatched audio hours and video hours against their
+floors — a short shelf makes a top-up due even when the total is fine),
+`verdict`, `to_curate`, `deficit_hours`, `picks_needed`, `failed`,
+`server_up`. If `verdict.act` is false: print the `--brief` line and
 **stop** (in a `/loop` dynamic tick this is a `noop`). Also stop if
 `config.json` is missing (say so).
 
@@ -125,13 +127,16 @@ Substitute FULLPIPE, EPISODE_ID, TITLE, EPISODE_DIR per job.
 > automatic top-up. Project root `<FULLPIPE>`; run every command from there
 > with `PY=<FULLPIPE>/.venv/bin/python`. Read
 > `<FULLPIPE>/skills/recommend/SKILL.md` in full (plus `ATLAS.md` next to it
-> and `<FULLPIPE>/taste.md`) and run an **open pass** (bare `/recommend`,
-> Step 0.4 default quota: at least half explore) with these changes:
+> and `<FULLPIPE>/taste.md`) and run an **open pass** (bare `/recommend`)
+> with these changes:
 >
 > - **The goal is hours, not a count.** The YouTube pipeline is
 >   `<PIPELINE_H>` h against a floor of `<MIN_H>` h; enqueue picks whose
 >   summed `duration` is at least `<DEFICIT_H>` h (about `<PICKS_NEEDED>`
->   videos at the recent average). Keep the lane quota over the final set.
+>   videos at the recent average). That is the `--hours` you give
+>   `tools.mix state` and `tools.mix choose`. The slate is whatever
+>   `mix choose` returns — you vouch and label, it picks; never choose,
+>   swap or balance picks yourself.
 >   Candidate durations come with the harvest rows. Prefer 15–90 min
 >   videos; nothing under 8 min unless it's exceptional.
 > - **No questions.** Never call AskUserQuestion. Every pick is taken:
@@ -145,15 +150,15 @@ Substitute FULLPIPE, EPISODE_ID, TITLE, EPISODE_DIR per job.
 >   on the shortlist and only `ja` picks are enqueued, `estimate-coverage`
 >   runs and is shown, `blocked_channel_ids` are vetoed, no videos already in
 >   the ledger/queue. Do not lower the bar to hit the hours — if the
->   harvest runs dry, harvest again with new atlas clusters; if it still
+>   harvest runs dry, harvest again (more related rails first); if it still
 >   falls short, enqueue what clears the bar and say how many hours are
 >   still missing.
 > - Append the pass to `<WORK_DIR>/recommend-log.jsonl` exactly as the
 >   skill specifies, with `"ask": "autopilot top-up (+<DEFICIT_H>h)"` and
 >   `"mode": "open"`, plus a `"ts"` field (ISO-8601 with timezone).
 >
-> Reply with a compact report only: the picks (title · channel · lane ·
-> cluster · duration · est. coverage · URL), the total hours enqueued, and
+> Reply with a compact report only: the picks (title · channel · kind ·
+> found by · duration · est. coverage · URL), the total hours enqueued, and
 > the state each pick reached (any not `staged`, and why).
 
 Substitute FULLPIPE, WORK_DIR, PIPELINE_H, MIN_H, DEFICIT_H, PICKS_NEEDED.
@@ -171,7 +176,7 @@ Substitute FULLPIPE, WORK_DIR, PIPELINE_H, MIN_H, DEFICIT_H, PICKS_NEEDED.
 
 3. Report, one tight block: stock before → after; per curated episode the
    subagent's headline (comprehensibility, focal points, pool size); the
-   recommend picks with lanes and hours; failures and what the next tick
+   recommend picks with kinds and hours; failures and what the next tick
    will retry. Then stop — the loop calls again.
 
 ## Running it

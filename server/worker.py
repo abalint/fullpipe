@@ -26,9 +26,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from engine.downloader import download_video  # noqa: E402
 from engine.paths import _NOWWIN, ffmpeg_path, ffprobe_path  # noqa: E402
 from server import jobqueue as q  # noqa: E402
-from tools._staging import downloads_dir, episode_dir, video_file  # noqa: E402
+from tools._staging import downloads_dir, episode_dir, read_json, video_file  # noqa: E402
 from tools.acquire import acquire  # noqa: E402
 from tools.coverage import run_coverage  # noqa: E402
+from tools import game as game_tool  # noqa: E402
 from tools.manga import acquire_manga, is_manga_source  # noqa: E402
 
 VIDEO_EXTS = {".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".ts"}
@@ -142,11 +143,32 @@ def process_manga_job(cfg, conn, job, log=print):
         log(f"  [{job_id}] FAILED: {e}")
 
 
+def process_game_job(cfg, conn, job, log=print):
+    """Stage 1 for a visual novel's scene script (tools.game): the text is
+    already on disk, so it is build + coverage. An episode already built and
+    proofed is kept as it is — a rebuild would only invite drift."""
+    job_id = job["id"]
+    try:
+        slug, day = game_tool.parse_game_source(job["source"])
+        q.set_state(conn, job_id, "tokenizing")
+        if not (episode_dir(cfg, job_id) / "game.json").exists():
+            game_tool.build(cfg, slug, day, log=lambda m: q.set_progress(conn, job_id, str(m)[:200]))
+        run_coverage(cfg, job_id)
+        title = read_json(episode_dir(cfg, job_id) / "game.json")["title"]
+        q.set_state(conn, job_id, "prepared", episode_id=job_id, title=title)
+        log(f"  [{job_id}] prepared (game)")
+    except Exception as e:
+        q.set_state(conn, job_id, "failed", error=str(e)[:500])
+        log(f"  [{job_id}] FAILED: {e}")
+
+
 def process_job(cfg, conn, job, log=print):
     """Run Stage 1 for one job. State transitions + artifacts; raises nothing
     (failures land in state='failed' with the error on the job)."""
     if is_manga_source(job["source"]):
         return process_manga_job(cfg, conn, job, log=log)
+    if game_tool.parse_game_source(job["source"]):
+        return process_game_job(cfg, conn, job, log=log)
     job_id = job["id"]
     try:
         q.set_state(conn, job_id, "downloading")
@@ -194,8 +216,8 @@ def scan_stage2(cfg, conn, log=print):
         if job["state"] not in ("prepared", "curating"):
             continue
         ep_dir = episode_dir(cfg, job["episode_id"])
-        # manga has no prep doc: the manga pass writes curate.json alone
-        rendered = job["kind"] == "manga" or (ep_dir / "prep.html").exists()
+        # manga and games have no prep doc: their pass writes curate.json alone
+        rendered = job["kind"] in ("manga", "game") or (ep_dir / "prep.html").exists()
         if (ep_dir / "curate.json").exists() and rendered:
             q.set_state(conn, job["id"], "staged",
                         episode_id=job["episode_id"], title=job.get("title"))

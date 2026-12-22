@@ -154,8 +154,14 @@ on the Pi.
    service up), dual-audio anime (Japanese audio track is auto-picked).
 2. **Trial one episode** (`--episodes 1`) the first time a folder shape is
    new; check `status` shows `prepared` and skim `transcript.json`.
-3. **Ingest the rest** in the background; report when the queue shows them
-   `prepared`, then hand off to `/immerse`.
+3. **Ingest the rest** in the background. `prepared` is NOT the end of an
+   ingest and is never reported as done: the moment episodes reach
+   `prepared`, carry on **in the same run** — run `/immerse` over every
+   episode of the series (parallel Opus agents, one per episode, briefed
+   from `skills/recommend/CURATE_BRIEFING.md` plus the series notes) until
+   the queue shows them all `staged`, then `archive <slug>`. No question
+   in between; the user never wants a series that is only downloaded and
+   transcribed (2026-12-21).
 4. The server must be running the current code for the phone to see series
    fields (restart it after pulling changes).
 5. If a command fails with "could not mount smb://pi@192.168.0.147/…", the
