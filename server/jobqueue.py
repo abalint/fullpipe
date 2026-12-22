@@ -23,7 +23,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from engine.downloader import _extract_video_id  # noqa: E402
 from engine.local_file import generate_local_file_id, is_local_file  # noqa: E402
 from tools.pages import page_episode_id  # noqa: E402
-from tools.game import game_episode_id  # noqa: E402
+try:
+    from tools.game import game_episode_id  # noqa: E402
+except ImportError:  # tools/game.py is not published: no games without it
+    def game_episode_id(source):
+        return None
 from tools.manga import manga_episode_id  # noqa: E402
 from tools.series import series_episode_id  # noqa: E402
 

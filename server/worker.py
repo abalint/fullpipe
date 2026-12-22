@@ -29,7 +29,10 @@ from server import jobqueue as q  # noqa: E402
 from tools._staging import downloads_dir, episode_dir, read_json, video_file  # noqa: E402
 from tools.acquire import acquire  # noqa: E402
 from tools.coverage import run_coverage  # noqa: E402
-from tools import game as game_tool  # noqa: E402
+try:
+    from tools import game as game_tool  # noqa: E402
+except ImportError:  # tools/game.py is not published: no games without it
+    game_tool = None
 from tools.manga import acquire_manga, is_manga_source  # noqa: E402
 
 VIDEO_EXTS = {".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".ts"}
@@ -167,7 +170,7 @@ def process_job(cfg, conn, job, log=print):
     (failures land in state='failed' with the error on the job)."""
     if is_manga_source(job["source"]):
         return process_manga_job(cfg, conn, job, log=log)
-    if game_tool.parse_game_source(job["source"]):
+    if game_tool and game_tool.parse_game_source(job["source"]):
         return process_game_job(cfg, conn, job, log=log)
     job_id = job["id"]
     try:
