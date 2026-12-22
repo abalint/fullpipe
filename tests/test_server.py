@@ -971,6 +971,31 @@ class TestRoutes(ServerTestBase):
         self.assertEqual(self.client.post("/series/nope/rating", json={"rating": 1},
                                           headers=self.auth).status_code, 404)
 
+    def test_series_poster(self):
+        """The Series page's picture: cut once from the first episode's
+        video, kept, and never cached as missing."""
+        from tools import posters, series
+        series.save_manifest(self.cfg, {"slug": "akagi", "title": "Akagi", "episodes": [
+            {"ep_no": 1, "id": "ser_akagi_e01", "duration": 100}]})
+        url = "/series/akagi/poster"
+        self.assertEqual(self.client.get(url).status_code, 401)
+        self.assertEqual(self.client.get(url, headers=self.auth).status_code, 404)  # no video
+        self.assertEqual(self.client.get("/series/nope/poster", headers=self.auth).status_code, 404)
+
+        cuts = []
+
+        def cut(video, at, out):
+            cuts.append(at)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(b"jpg")
+            return True
+        with unittest.mock.patch.object(posters, "video_file", return_value=Path("v.mp4")), \
+                unittest.mock.patch.object(posters, "_cut", side_effect=cut):
+            for _ in range(2):
+                r = self.client.get(url, headers=self.auth)
+                self.assertEqual((r.status_code, r.content), (200, b"jpg"))
+        self.assertEqual(cuts, [30.0])
+
     def test_viewtime_roundtrip(self):
         """A phone-recorded session lands in view_sessions, replays dedupe on
         id, GET hands it back (filtered by device-day), and the episode does

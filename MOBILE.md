@@ -350,13 +350,29 @@ survey answers still read back (SURVEY.md).
   to watched and the nightly backup runs `archive --all`. The originals on
   the `library` share are never modified or deleted.
 
-**Playlist on the phone:** every series lives under one collapsible **Series**
-section on the queue (2026-09-20), split into two collapsible shelves — **On
-phone** (at least one episode downloaded) and **Not on phone** (nothing
-downloaded; starts folded). Inside a shelf each series keeps its own
-collapsible header (title · n/N watched · m on phone · the set's 👎 / 👍
-thumbs — nothing else) over an **action strip** and its rows in `ep_no`
-order with an `EPnn` chip; sort/filter still apply per row. The strip
+**The Series page** (2026-12-22, mobile `views/series.ts` + `shelves.ts`; before
+that a section on the queue, which now carries one line linking here): tabs
+keep **Anime · Drama · Movies · Other** apart (from the episodes' `format`; a
+single episode of an hour or more is a film), a search box answers from every
+shelf, and each show sits on exactly one shelf, in this order: **On phone**
+(any episode downloaded or downloading; a row with ▶ / ⬇ for the next episode,
+last played first) · **Not on phone, curated** (never started; picture grid,
+sort menu) · **Not on phone, started** (folded) · **Watched** (best liked
+first, for downloading again) · **In the library, not curated** · **👎 Thumbs
+down** (folded; still downloadable) · **Still preparing** (folded). Being on the
+phone beats a 👎. "Last played" needs 5 min of the app's own watching in a day,
+so the Clips feed's 30 s plays don't reorder anything. A shelf shows 12 until
+"show all". Pictures: `GET /series/{slug}/poster` (`tools/posters.py`), a frame
+of the first episode, cut on first request into `<work_dir>/series_posters/`.
+The uncurated list: `GET /series/library` (`tools/holdings.py`) →
+`{items: [{title, year, kind, episodes}], scanning}`, a read-only walk of the
+library's `anime/`, `anime/retro/` and `drama/` minus every ingested
+`remote_dir`, kept in `<work_dir>/holdings.json` and renewed in the background
+when over 6 h old.
+
+**A show's own page** (`#/series/<slug>`) has the title · n/N watched · m on
+phone · the set's 👎 / 👍 over an **action strip** and its rows in `ep_no`
+order with an `EPnn` chip. The strip
 (2026-10-16 — these used to be header buttons) is the first thing under the
 header, above the first episode: **`▶ EPnn` / `⬇ EPnn`** resumes or fetches
 the next unwatched episode (a finished set offers `↺` from the top); **`⬇ series (k)`**
@@ -378,14 +394,14 @@ line each. A show ingested without season numbers (EP01…) is one list, no
 season headers. **The toolbar's `⬇ all videos` sweep skips series rows**
 (2026-10-15) — it fetches standalone episodes only, so a box set is never
 pulled in bulk by accident; each series downloads from its own strip or
-season buttons. Fold state is remembered per section, shelf, series and
-season (`fp.series.*` in localStorage; a season with no remembered state
+season buttons. Fold state is remembered per shelf, series and
+season (`fp.seriespage.*` / `fp.series.*` in localStorage; a season with no remembered state
 opens iff it is the current one). When an
 episode ends the player shows an **up next** card and — if the next episode is
 downloaded and Settings → Playback → Autoplay is on — rolls into it after an
 8 s countdown, and the video it lands on starts by itself. Watched follows
 from play time (`POST /viewtime`), no tap. **📺 Broadcast** (2026-11-30,
-mobile `broadcast.ts`): the 📺 ▶ button on the Series header turns the box
+mobile `broadcast.ts`): the 📺 ▶ button on the Series page's On phone header turns the box
 sets on the phone into a TV channel — the roll-on (end card, ⏩, the audio
 service's playlist) takes turns between shows instead of staying in one: an
 episode of a series, then the next series' next unwatched episode, round and

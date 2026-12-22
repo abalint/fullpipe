@@ -39,6 +39,8 @@ from tools import series as series_tool
 from tools import manga as manga_tool  # noqa: E402
 from tools import ambience as ambience_tool  # noqa: E402
 from tools import news as news_tool  # noqa: E402
+from tools import holdings as holdings_tool  # noqa: E402
+from tools import posters as posters_tool  # noqa: E402
 from tools import thumbs as thumbs_tool  # noqa: E402
 from tools import chat as chat_tool  # noqa: E402
 from server import chat as chat_runner_mod  # noqa: E402
@@ -1568,6 +1570,25 @@ def create_app(cfg, start_worker=True):
             raise HTTPException(422, str(e))
         except KeyError as e:
             raise HTTPException(404, str(e))
+
+    holdings = app.state.holdings = holdings_tool.Holdings(cfg)
+
+    @app.get("/series/library", dependencies=[Depends(auth)])
+    def get_series_library():
+        """Shows and films on the media server that were never ingested
+        (tools.holdings): {items: [{title, year, kind, episodes}], scanning}."""
+        return holdings.get()
+
+    @app.get("/series/{slug}/poster")
+    def get_series_poster(slug: str, request: Request, t: str | None = None):
+        """The series' picture (tools.posters), a small JPEG; the first
+        request cuts it. 404 while its video cannot be reached."""
+        media_auth(request, t)
+        path = posters_tool.grab(cfg, slug)
+        if path is None:
+            raise HTTPException(404, f"no picture for {slug}")
+        return FileResponse(path, media_type="image/jpeg",
+                            headers={"Cache-Control": "private, max-age=2592000"})
 
     @app.post("/series/{slug}/rating", dependencies=[Depends(auth)])
     def post_series_rating(slug: str, body: dict):
