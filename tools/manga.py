@@ -57,6 +57,7 @@ import re
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -267,29 +268,45 @@ def scan(cfg, remote_dir, remote=None, log=print):
 def library(cfg, remote=None):
     """Every series folder under the manga root on the media server with
     its volumes — what the phone's library picker and `/manga library`
-    show. One walk of the mount (~30k files in a few seconds)."""
+    show. A walk of the mount costs about 0.2 s a folder, minutes in all: the
+    server keeps the result (tools.holdings.manga)."""
     root = lib.norm(manga_cfg(cfg)["remote_root"]).rstrip("/")
     lib.ensure_mounted(cfg, root, log=lambda m: None)
-    paths = lib.listing(root)
-    by_series = {}
-    for p in paths:
-        rel = lib.norm(p)
-        if not rel.lower().startswith(root.lower() + "/"):
-            continue
-        head = rel[len(root) + 1:].split("/", 1)[0]
-        by_series.setdefault(head, []).append(p)
+    with os.scandir(root) as it:
+        names = sorted((e.name for e in it if e.is_dir() and not e.name.startswith(".")),
+                       key=natural_key)
+    with ThreadPoolExecutor(max_workers=4) as ex:  # gentle on the Pi
+        listings = list(ex.map(lambda n: lib.listing(f"{root}/{n}"), names))
     out = []
-    for name, files in sorted(by_series.items(), key=lambda kv: natural_key(kv[0])):
+    for name, files in zip(names, listings):
         sdir = f"{root}/{name}"
-        if lib.suffix_of(name) in IMAGE_EXTS:  # a loose image at the root, not a series
-            continue
         volumes, _ = group_volumes(files, sdir)
         if not volumes:
             continue
         out.append({"name": name, "slug": slugify(name), "remote_dir": sdir,
-                    "volumes": [{k: v[k] for k in ("vol_no", "label", "pages")}
+                    "volumes": [{k: v[k] for k in ("vol_no", "label", "pages", "remote_dir")}
                                 for v in volumes]})
     return out
+
+
+def ingested_slug(cfg, entry, manifests=None):
+    """The slug a library() entry was ingested under, or None. The slug can
+    differ from the folder's name (nagatoro). Volumes assembled by hand from
+    a folder of chapters (manga_src) match on the name instead, and
+    `assembled` is True: the folder's own numbers are chapters, not volumes.
+    → (slug, assembled)."""
+    folder = lib.norm(entry["remote_dir"]).rstrip("/").casefold()
+    root = lib.norm(manga_cfg(cfg)["remote_root"]).rstrip("/").casefold()
+    for man in manifests if manifests is not None else list_manga(cfg):
+        try:
+            d = lib.norm(resolve_series_dir(cfg, man["remote_dir"])).rstrip("/").casefold()
+        except Exception:  # a path from a machine that is gone
+            d = ""
+        if d == folder:
+            return man["slug"], False
+        if not d.startswith(root + "/") and (entry["slug"] + "-").startswith(man["slug"] + "-"):
+            return man["slug"], bool(d)
+    return None, False
 
 
 # --- OCR blocks → sentence track ---------------------------------------------------
@@ -895,15 +912,17 @@ def parse_volume_spec(spec):
 
 
 def ingest(cfg, remote_dir, slug=None, title=None, volumes=None, dry_run=False,
-           log=print, remote=None):
+           log=print, remote=None, found=None):
     """Scan the series folder → manifest → enqueue one job per volume. The heavy
     work (OCR, pull, coverage) is Stage 1 — the server's worker (or a local
     drain) runs it, so the phone can queue volumes from the library picker
-    the same way. Idempotent: re-runs add volumes, keep existing rows."""
+    the same way. Idempotent: re-runs add volumes, keep existing rows.
+    `found`: the folder's volumes when they are already known (the kept
+    library walk), so a big series is not listed again."""
     remote_dir = resolve_series_dir(cfg, remote_dir)
     title = title or _wname(str(remote_dir).rstrip("/\\"))
     slug = slug or slugify(title)
-    found, unparsed = scan(cfg, remote_dir, log=log)
+    found, unparsed = (found, []) if found else scan(cfg, remote_dir, log=log)
     if not found:
         raise RuntimeError(f"no volumes with page images under {remote_dir}"
                            + (f" (unparsed: {unparsed[:5]})" if unparsed else ""))

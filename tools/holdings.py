@@ -7,7 +7,8 @@ The library's own layout is the catalogue: `anime/`, `anime/retro/` and
 alone in its folder. Read-only: this lists the mount and never writes there.
 
 A walk of the share takes half a minute, so GET /series/library answers from
-<work_dir>/holdings.json and a background thread refreshes it (`Holdings`).
+<work_dir>/holdings.json and a background thread refreshes it (`Kept`). The
+manga folders (minutes to walk) are kept the same way for GET /manga/library.
 Whether something is ingested is not part of the walk: it is taken off when
 the list is served, so a new `/series ingest` shows at once.
 """
@@ -105,36 +106,44 @@ def not_ingested(cfg, entries):
     return out
 
 
-class Holdings:
-    """The kept walk and the thread that renews it."""
+class Kept:
+    """A slow walk of the media server, kept on disk: whoever asks gets the
+    last one at once, and an old or missing one is renewed behind them."""
 
-    def __init__(self, cfg):
-        self.cfg = cfg
-        self.path = Path(cfg["work_dir"]).expanduser() / "holdings.json"
+    def __init__(self, cfg, name, walk):
+        self.path = Path(cfg["work_dir"]).expanduser() / name
+        self.walk = walk
         self.lock = threading.Lock()
         self.thread = None
 
-    def get(self):
-        """{items, scanning}: what is known now; an old or missing list
-        starts a new walk behind it."""
+    def get(self, refresh=False):
+        """(entries, scanning)."""
         try:
             kept = read_json(self.path)
         except (OSError, ValueError):
             kept = {"at": 0, "entries": []}
-        if time.time() - kept["at"] > STALE_SECS:
+        if refresh or time.time() - kept["at"] > STALE_SECS:
             self.refresh()
-        return {"items": not_ingested(self.cfg, kept["entries"]),
-                "scanning": bool(self.thread and self.thread.is_alive())}
+        return kept["entries"], bool(self.thread and self.thread.is_alive())
 
     def refresh(self):
         with self.lock:
             if self.thread and self.thread.is_alive():
                 return
-            self.thread = threading.Thread(target=self._run, daemon=True, name="holdings")
+            self.thread = threading.Thread(target=self._run, daemon=True, name=self.path.stem)
             self.thread.start()
 
     def _run(self):
         try:
-            write_json(self.path, {"at": time.time(), "entries": walk(self.cfg)})
+            write_json(self.path, {"at": time.time(), "entries": self.walk()})
         except Exception as e:  # the share is off: keep the list we have
             print(f"library walk failed: {str(e)[:200]}")
+
+
+def shows(cfg):
+    return Kept(cfg, "holdings.json", lambda: walk(cfg))
+
+
+def manga(cfg):
+    from tools import manga as manga_tool
+    return Kept(cfg, "holdings_manga.json", lambda: manga_tool.library(cfg))

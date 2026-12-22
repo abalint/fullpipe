@@ -437,19 +437,64 @@ class TestMangaStage1(ServerTestBase):
         self.cfg["library"], series_dir = make_library(self.tmp.name)
         lib = MG.library(self.cfg)  # the real walk over the stand-in
         self.assertEqual(lib, [{"name": "Dandadan", "slug": SLUG, "remote_dir": series_dir,
-                                "volumes": [{"vol_no": 1, "label": "VOL 1 (JA)", "pages": 3}]}])
-        with unittest.mock.patch.object(MG, "library", return_value=lib):
-            r = self.client.get("/manga/library", headers=self.auth)
-            self.assertEqual(r.status_code, 200)
-            self.assertIsNone(r.json()["series"][0]["volumes"][0]["state"])
+                                "volumes": [{"vol_no": 1, "label": "VOL 1 (JA)", "pages": 3,
+                                             "remote_dir": f"{series_dir}/VOL 1 (JA)"}]}])
+        url = "/manga/library"
+        first = self.client.get(url, headers=self.auth).json()
+        self.assertEqual((first["series"], first["scanning"]), ([], True))  # walking behind it
+        self.client.app.state.manga_held.thread.join()
+        s = self.client.get(url, headers=self.auth).json()["series"][0]
+        self.assertEqual((s["ingested"], s["volumes"][0]["state"]), (False, None))
+        # queueing goes by the kept walk: no second listing of the folder
+        with unittest.mock.patch.object(MG, "scan", side_effect=AssertionError("listed again")):
             r = self.client.post("/manga/ingest", headers=self.auth,
                                  json={"remote_dir": series_dir, "volumes": [1]})
-            self.assertEqual(r.status_code, 200, r.text)
-            self.assertEqual(r.json()["enqueued"], [VOL_EP])
-            r = self.client.get("/manga/library", headers=self.auth)
-            self.assertEqual(r.json()["series"][0]["volumes"][0]["state"], "queued")
-            self.assertEqual(self.client.post("/manga/ingest", headers=self.auth,
-                                              json={}).status_code, 422)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["enqueued"], [VOL_EP])
+        s = self.client.get(url, headers=self.auth).json()["series"][0]
+        self.assertEqual((s["ingested"], s["volumes"][0]["state"]), (True, "queued"))
+        self.assertEqual(self.client.post("/manga/ingest", headers=self.auth,
+                                          json={}).status_code, 422)
+
+    def test_ingested_slug(self):
+        """Matched by folder; volumes put together elsewhere match by name,
+        and the folder's own numbers are then not offered as volumes."""
+        cfg = {**self.cfg, "library": {"manga_root": "/lib/manga"}}
+        man = [{"slug": "nagatoro", "remote_dir": "/lib/manga/Miss Nagatoro"},
+               {"slug": "rosen", "remote_dir": "/work/manga_src/ROSEN"},
+               {"slug": "gto", "remote_dir": "/lib/manga/GTO"}]
+        for name, want in {"Miss Nagatoro": ("nagatoro", False), "ROSEN - RAW": ("rosen", True),
+                           "GTO": ("gto", False), "GTO 14 Days": (None, False)}.items():
+            e = {"slug": MG.slugify(name), "remote_dir": f"/lib/manga/{name}"}
+            self.assertEqual(MG.ingested_slug(cfg, e, man), want, name)
+
+    def test_cover_and_rating(self):
+        from PIL import Image
+        from tools import posters
+        vol = Path(self.tmp.name) / "library" / "manga" / "Dandadan" / "VOL 1 (JA)"
+        self.cfg["library"], _ = make_library(self.tmp.name)
+        self.assertEqual(self.client.get(f"/manga/cover/{SLUG}").status_code, 401)
+        entries = MG.library(self.cfg)
+        self.assertIsNone(posters.manga_cover(self.cfg, SLUG, lambda: entries))  # not pictures
+        Image.new("RGB", (1000, 1500), "red").save(vol / "001.jpg")
+        out = posters.manga_cover(self.cfg, SLUG, lambda: entries)
+        with Image.open(out) as im:
+            self.assertEqual(im.size, (480, 720))
+
+        conn = lc.open_db(self.cfg["ledger_db"])
+        self.addCleanup(conn.close)
+        with self.assertRaises(KeyError):
+            lc.record_series_rating(conn, f"manga:{SLUG}", 1)
+        lc.update_episode_meta(conn, VOL_EP, columns={"title": "v1"})
+        lc.record_series_rating(conn, f"manga:{SLUG}", -1)
+        # the verdict rides on the volumes, apart from a show of that slug
+        from server import jobqueue as q
+        from server.app import queue_db_path
+        qc = q.open_queue(queue_db_path(self.cfg))
+        self.addCleanup(qc.close)
+        q.enqueue(qc, MG.manga_source(SLUG, 1), title="v1", series=SLUG, ep_no=1)
+        self.assertEqual(self.client.get("/jobs", headers=self.auth).json()[0]["series_rating"], -1)
+        self.assertEqual(lc.query_series_ratings(conn, SLUG), None)
 
 
 if __name__ == "__main__":

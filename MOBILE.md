@@ -260,15 +260,20 @@ Thin HTTP over `ledgerctl` verbs + the queue. (Verbs: `materialize-known`,
 
 ## Manga — volumes from the media server (2026-09-14)
 
-See MANGA.md. `tools/manga.py` (the `/manga` skill, or the Read tab's 📚
-library picker) enqueues `manga://<slug>/<n>` volumes; the worker copies the
+See MANGA.md. `tools/manga.py` (the `/manga` skill, or ＋ queue on a
+manga's page on the phone) enqueues `manga://<slug>/<n>` volumes; the worker copies the
 page scans off the media server's mount (`/Volumes/library/Japanese/manga`),
 boxes the bubbles on the desktop GPU (mokuro — its text is only a draft; the
 pages are parked on the PC over ssh just for that), and runs coverage; then `/manga read` has Opus subagents read every page
 and gloss every bubble in one pass (`read-apply` rebuilds the volume and its
 bubble glosses ride on `/transcript`), and the `/immerse` manga pass adds
-dictionary entries + a synopsis. The phone's **Read** tab (the Pages tab, renamed) groups volumes
-under a series header; ⬇ pulls the bundle (structure + tokens + dictionary +
+dictionary entries + a synopsis. The phone's **Read** tab (`views/pages.ts`) puts manga on
+the Series page's shelves (2026-12-22, `shelves.ts`): on phone (a half-pulled
+volume included) · curated · started · read · **in the library, not set up** ·
+👎 (folded) · still preparing, with covers (`GET /manga/cover/{slug}`, kept on
+the phone by `posters.ts`). A manga's own page (`#/pages/<slug>`) has its
+thumbs (rated as `manga:<slug>`, apart from a show of the same slug), its
+volumes, and the volumes the media server still holds, each with ＋ queue; ⬇ pulls the bundle (structure + tokens + dictionary +
 every page, resumable), 📖 opens the manga reader — page scans with the
 bubble text laid invisibly over them, so the usual colour washes and taps land
 on the printed words; comicReader's reading modes (RTL / LTR / vertical) and

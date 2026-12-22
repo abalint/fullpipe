@@ -265,7 +265,8 @@ dead Mac costs nothing but the page copies, which come back off the share.
 
 | route | role |
 |---|---|
-| `GET /manga/library[?refresh=true]` | the manga root on the media server: series → volumes (+ queue state); one walk of the mount, 10-min cache |
+| `GET /manga/library[?refresh=true]` | the manga root on the media server: series → volumes (+ queue state, + the slug each was ingested under), `scanning`. The walk takes a minute or more over SMB, so it is kept in `<work_dir>/holdings_manga.json` and renewed in the background (`tools/holdings.py`, 6 h) |
+| `GET /manga/cover/{slug}` | a manga's cover, ingested or not: its first volume's first page, small (`tools/posters.py`, kept in `<work_dir>/series_posters/manga/`) |
 | `POST /manga/ingest {remote_dir, volumes?, title?, slug?}` | manifest + enqueue (the Read tab's 📚 picker) |
 | `GET /manga/{id}` | `manga.json` |
 | `GET /manga/{id}/page/{file}` | one page scan (`media_auth`: header or `?t=`) |

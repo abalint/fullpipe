@@ -606,12 +606,19 @@ def record_series_rating(conn, series, rating, review_id=None):
                   offline outbox re-flush never double-appends.
 
     The slug must belong to at least one ledger episode (episodes.series) —
-    a series the ledger has never seen can't be rated."""
+    a series the ledger has never seen can't be rated. A manga is rated under
+    "manga:<slug>" (its episodes are manga_<slug>_vNN), apart from a show that
+    shares its slug."""
     if rating is not None and (isinstance(rating, bool) or rating not in SERIES_RATINGS):
         raise ValueError(f"series rating must be one of {SERIES_RATINGS} or null, "
                          f"got {rating!r}")
-    if not series or not conn.execute(
-            "SELECT 1 FROM episodes WHERE series = ? LIMIT 1", (series,)).fetchone():
+    if str(series or "").startswith("manga:"):
+        known = conn.execute("SELECT 1 FROM episodes WHERE id GLOB ? LIMIT 1",
+                             (f"manga_{series[6:]}_v[0-9]*",)).fetchone()
+    else:
+        known = series and conn.execute(
+            "SELECT 1 FROM episodes WHERE series = ? LIMIT 1", (series,)).fetchone()
+    if not known:
         raise KeyError(f"series not found in ledger: {series!r}")
     if review_id and conn.execute(
             "SELECT 1 FROM series_taste WHERE review_id = ?", (review_id,)).fetchone():

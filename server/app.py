@@ -398,6 +398,9 @@ def create_app(cfg, start_worker=True):
             # and the phone gives up at 6 s and reports the server offline.
             threading.Thread(target=app.state.warm_job_cache,
                              name="warm-job-cache", daemon=True).start()
+            # the Series and Read pages' "in the library" lists
+            for held in (app.state.holdings, app.state.manga_held):
+                held.get()
             # the Clips feed's cutter (tools.clips): cut what can be cut now,
             # then again every 15 min or when a watch sitting lands
             if cfg.get("clips", {}).get("enabled", True):
@@ -627,7 +630,10 @@ def create_app(cfg, start_worker=True):
         # A box-set episode also carries its series' whole-set thumbs
         # verdict (2026-09-20) so the phone's series header can show it,
         # offline too, off the cached /jobs snapshot.
-        sv = (series_verdicts or {}).get(job.get("series")) if job.get("series") else None
+        # A manga's verdict is its own ("manga:<slug>"): the show of the same
+        # name is a different thing to like.
+        rated_as = f"manga:{job['series']}" if job.get("kind") == "manga" else job.get("series")
+        sv = (series_verdicts or {}).get(rated_as) if job.get("series") else None
         return {**job, **_taste(verdict),
                 "series_rating": sv["rating"] if sv else None,
                 "genre": (meta or {}).get("genre"),
@@ -859,48 +865,60 @@ def create_app(cfg, start_worker=True):
         except KeyError:
             raise HTTPException(404, f"no edition lists {episode_id}")
 
+    manga_held = app.state.manga_held = holdings_tool.manga(cfg)
+
     @app.get("/manga/library", dependencies=[Depends(auth)])
     def get_manga_library(refresh: bool = False):
-        """The manga root on the media server (tools.manga library): series
-        folders with their volumes, annotated with the queue state of volumes
-        already ingested — the phone's library picker. One walk of the mount,
-        cached for ten minutes (the folder rarely changes); ?refresh=true
-        re-lists."""
-        now = time.time()
-        if refresh or now - manga_lib["at"] > 600:
-            try:
-                manga_lib["items"] = manga_tool.library(cfg)
-            except Exception as e:
-                raise HTTPException(503, f"media server library unavailable: {e}")
-            manga_lib["at"] = now
-        states = {}
-        for job in q.list_jobs(queue_conn()):
-            if job["kind"] == "manga":
-                states[job["id"]] = job["state"]
+        """The manga root on the media server: series folders with their
+        volumes, each with its queue state if ingested, and the slug the
+        series was ingested under. The walk is kept (tools.holdings) and
+        renewed in the background; `scanning` says one is running."""
+        entries, scanning = manga_held.get(refresh)
+        states = {job["episode_id"]: job["state"] for job in q.list_jobs(queue_conn())
+                  if job["kind"] == "manga"}
+        manifests = manga_tool.list_manga(cfg)
         out = []
-        for s_ in manga_lib["items"]:
-            vols = [{**v, "id": manga_tool.episode_id_for(s_["slug"], v["vol_no"]),
-                     "state": states.get(manga_tool.episode_id_for(s_["slug"], v["vol_no"]))}
-                    for v in s_["volumes"]]
-            out.append({**s_, "volumes": vols})
-        return {"root": manga_tool.manga_cfg(cfg)["remote_root"], "at": manga_lib["at"],
+        for e in entries:
+            ingested, assembled = manga_tool.ingested_slug(cfg, e, manifests)
+            slug = ingested or e["slug"]
+            vols = [] if assembled else [
+                {"vol_no": v["vol_no"], "label": v["label"], "pages": v["pages"],
+                 "id": manga_tool.episode_id_for(slug, v["vol_no"]),
+                 "state": states.get(manga_tool.episode_id_for(slug, v["vol_no"]))}
+                for v in e["volumes"]]
+            out.append({"name": e["name"], "slug": slug, "ingested": ingested is not None,
+                        "remote_dir": e["remote_dir"], "volumes": vols})
+        return {"root": manga_tool.manga_cfg(cfg)["remote_root"], "scanning": scanning,
                 "series": out}
+
+    @app.get("/manga/cover/{slug}")
+    def get_manga_cover(slug: str, request: Request, t: str | None = None):
+        """A manga's cover (tools.posters), ingested or only in the library:
+        its first volume's first page, small. 404 while it cannot be read."""
+        media_auth(request, t)
+        path = posters_tool.manga_cover(cfg, slug, lambda: manga_held.get()[0])
+        if path is None:
+            raise HTTPException(404, f"no cover for {slug}")
+        return FileResponse(path, media_type="image/jpeg")
 
     @app.post("/manga/ingest", dependencies=[Depends(auth)])
     def post_manga_ingest(body: dict):
         """Queue volumes of one series folder on the media server: {remote_dir,
         volumes?: [n, …], title?, slug?}. Writes the manifest and enqueues one
         job per volume (tools.manga ingest); the worker then copies the pages
-        off the mount, boxes them on the PC and runs coverage. Runs the folder
-        scan on the request thread (a directory listing — seconds)."""
+        off the mount, boxes them on the PC and runs coverage. The volumes come
+        from the kept library walk when it has the folder."""
         remote_dir = (body or {}).get("remote_dir")
         if not remote_dir:
             raise HTTPException(422, "missing remote_dir")
         vols = body.get("volumes")
         spec = ",".join(str(int(v)) for v in vols) if vols else None
         try:
-            summary = manga_tool.ingest(cfg, remote_dir, slug=body.get("slug"),
+            held = next((e for e in manga_held.get()[0] if e["remote_dir"] == remote_dir), None)
+            slug = body.get("slug") or (manga_tool.ingested_slug(cfg, held)[0] if held else None)
+            summary = manga_tool.ingest(cfg, remote_dir, slug=slug,
                                         title=body.get("title"), volumes=spec,
+                                        found=held["volumes"] if held else None,
                                         log=lambda m: None)
         except (RuntimeError, ValueError) as e:
             raise HTTPException(422, str(e))
@@ -1258,7 +1276,6 @@ def create_app(cfg, start_worker=True):
             return
         raise HTTPException(401, "bad or missing token")
 
-    manga_lib = {"at": 0.0, "items": []}  # GET /manga/library cache
     restores = {}  # episode_id → thread re-pulling an evicted series episode
     RESTORE_RETRY_AFTER = "10"  # seconds; the phone's downloader polls on it
 
@@ -1571,13 +1588,14 @@ def create_app(cfg, start_worker=True):
         except KeyError as e:
             raise HTTPException(404, str(e))
 
-    holdings = app.state.holdings = holdings_tool.Holdings(cfg)
+    holdings = app.state.holdings = holdings_tool.shows(cfg)
 
     @app.get("/series/library", dependencies=[Depends(auth)])
     def get_series_library():
         """Shows and films on the media server that were never ingested
         (tools.holdings): {items: [{title, year, kind, episodes}], scanning}."""
-        return holdings.get()
+        entries, scanning = holdings.get()
+        return {"items": holdings_tool.not_ingested(cfg, entries), "scanning": scanning}
 
     @app.get("/series/{slug}/poster")
     def get_series_poster(slug: str, request: Request, t: str | None = None):

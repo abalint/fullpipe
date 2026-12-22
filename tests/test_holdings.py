@@ -41,16 +41,16 @@ class TestHoldings(unittest.TestCase):
 
     def test_an_unmounted_library_keeps_the_last_list(self):
         Path(self.cfg["work_dir"]).mkdir()
-        h = holdings.Holdings(self.cfg)
-        self.assertEqual(h.get()["items"], [])
+        h = holdings.shows(self.cfg)
+        self.assertEqual(h.get(), ([], True))
         h.thread.join()
-        self.assertEqual(len(h.get()["items"]), 6)
+        self.assertEqual(len(h.get()[0]), 6)
         kept = json.loads(h.path.read_text())
         h.path.write_text(json.dumps({**kept, "at": 0}))
         self.lib.rename(self.root / "gone")
         h.get()
         h.thread.join()
-        self.assertEqual(len(h.get()["items"]), 6)
+        self.assertEqual(len(h.get()[0]), 6)
 
     def test_titles(self):
         for name, want in {
