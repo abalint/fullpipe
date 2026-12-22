@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import sqlite3  # noqa: E402
 
 from lib_config import load_config  # noqa: E402
-from ledger import confirm_model  # noqa: E402
+from ledger import confirm_model, wordlists  # noqa: E402
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
 
@@ -296,6 +296,7 @@ def _migrate(conn):
         conn.execute(
             """CREATE UNIQUE INDEX idx_exposure_once
                ON evidence(kind, lemma, episode_id, source) WHERE source = 'exposure'""")
+    wordlists.ensure_schema(conn)
     conn.commit()
 
 
@@ -425,6 +426,7 @@ def record_exposure(conn, episode, exposures, meta=True):
     meta_json = {k: episode.get(k) for k in _ACQUIRE_META_JSON}
     if meta and any(v is not None for v in (*cols.values(), *meta_json.values())):
         update_episode_meta(conn, episode["id"], columns=cols, metadata=meta_json)
+    wordlists.refresh(conn, exposures, ts)  # a word new to the ledger may be a variant of a known one
     conn.commit()
     return {"episode_id": episode["id"], "lemmas": len(exposures), "new_rows": written}
 
@@ -1542,7 +1544,7 @@ def episode_snapshot(conn, episode_id):
     return snap
 
 
-def purge_episode(conn, episode_id, recompute=True):
+def purge_episode(conn, episode_id, recompute=True, touched=None):
     """Unwind an episode's ledger footprint: evidence (inert exposures,
     pre-watch taps), minted-card records, tap batches, the episodes row —
     then recompute the projection so nothing stale survives.
@@ -1561,7 +1563,9 @@ def purge_episode(conn, episode_id, recompute=True):
     deleting. Everything knowledge-side still unwinds.
 
     `recompute=False` skips the closing projection recompute (promote) — for
-    a caller purging several episodes in a row that runs it once at the end."""
+    a caller purging several episodes in a row that runs it once at the end.
+    `touched`: a set that collects the items that lost evidence, for that run."""
+    touched = set() if touched is None else touched
     row = conn.execute(
         "SELECT watched, rating FROM episodes WHERE id = ?",
         (episode_id,)).fetchone()
@@ -1574,17 +1578,20 @@ def purge_episode(conn, episode_id, recompute=True):
                 if _exposure_credit(r, _ctx(r), {episode_id: cov})[0] <= 0]
         for i in range(0, len(dead), 500):
             chunk = dead[i:i + 500]
-            conn.execute(f"DELETE FROM evidence WHERE id IN ({','.join('?' * len(chunk))})", chunk)
-        orphaned = conn.execute(
-            "DELETE FROM lemmas WHERE kind = 'word' AND "
-            "lemma NOT IN (SELECT DISTINCT lemma FROM evidence)").rowcount
+            marks = ",".join("?" * len(chunk))
+            touched.update(r[0] for r in conn.execute(
+                f"SELECT DISTINCT lemma FROM evidence WHERE id IN ({marks})", chunk))
+            conn.execute(f"DELETE FROM evidence WHERE id IN ({marks})", chunk)
+        orphaned = _drop_orphans(conn, touched)
         conn.commit()
         if recompute:
-            promote(conn)
+            promote(conn, keys=touched)
         return {"purged": "played", "evidence": len(dead), "retained": len(rows) - len(dead),
                 "lemma_rows": orphaned, "rating_retained": row["rating"] is not None}
     if row and row["watched"]:
         return {"purged": False, "reason": "watched — evidence retained"}
+    touched.update(r[0] for r in conn.execute(
+        "SELECT DISTINCT lemma FROM evidence WHERE episode_id = ?", (episode_id,)))
     ev = conn.execute(
         "DELETE FROM evidence WHERE episode_id = ?", (episode_id,)).rowcount
     cards = conn.execute(
@@ -1599,15 +1606,27 @@ def purge_episode(conn, episode_id, recompute=True):
     # Phrase keys are exempt: they can be deliberately tracked before any
     # evidence exists (add_phrase), and a stale unknown-status phrase key is
     # harmless — detection just re-matches it later.
-    orphaned = conn.execute(
-        "DELETE FROM lemmas WHERE kind = 'word' AND "
-        "lemma NOT IN (SELECT DISTINCT lemma FROM evidence)"
-    ).rowcount
+    orphaned = _drop_orphans(conn, touched)
     conn.commit()
     if recompute:
-        promote(conn)  # heal counts/statuses that leaned on the purged evidence
+        promote(conn, keys=touched)  # heal counts/statuses that leaned on the purged evidence
     return {"purged": True, "evidence": ev, "cards": cards,
             "lemma_rows": orphaned, "rating_retained": rating_retained}
+
+
+def _drop_orphans(conn, lemmas):
+    """Delete the word rows among `lemmas` that have no evidence left."""
+    return sum(conn.execute(
+        f"""DELETE FROM lemmas WHERE kind = 'word' AND lemma IN ({q})
+            AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.lemma = lemmas.lemma)""",
+        part).rowcount for part, q in wordlists.chunks(lemmas))
+
+
+def episode_items(conn, episode_id):
+    """Every word / phrase / pattern with evidence in an episode — the rows
+    a sitting on it can change."""
+    return {r[0] for r in conn.execute(
+        "SELECT DISTINCT lemma FROM evidence WHERE episode_id = ?", (episode_id,))}
 
 
 def poll_lapses(conn, anki_call):
@@ -1673,8 +1692,12 @@ def apply_taps(conn, payload, anki_call=None, watched=True):
     mark-watched (P5). The app's pre-watch feedback flow passes
     watched=False — there, watching is its own later step (POST /watched).
 
+    changed (optional): [[key, kind], ...] — the marks in `taps` made since
+    the last batch; the rest are the episode's earlier marks, re-sent.
+
     batch_id makes re-flushes idempotent (MOBILE.md). Also polls minted-card
-    lapses when an anki_call is supplied, then the caller should `promote`.
+    lapses when an anki_call is supplied (those need a `promote` after).
+    The marked items' own rows are projected before this returns.
     """
     batch_id = payload.get("batch_id")
     episode_id = payload.get("episode_id")
@@ -1698,6 +1721,8 @@ def apply_taps(conn, payload, anki_call=None, watched=True):
             marked[(entry[2] if len(entry) > 2 and entry[2] else "word", entry[0])] = entry[1]
     lookups, lookup_defers = _apply_lookups(conn, episode_id, payload.get("lookups") or [],
                                             ts, marked=marked)
+    changed = {(c[0], c[1] or "word") for c in payload.get("changed") or []
+               if isinstance(c, (list, tuple)) and len(c) == 2}
     for entry in payload.get("taps", []):
         lemma, verdict = entry[0], entry[1]
         kind = entry[2] if len(entry) > 2 and entry[2] else "word"
@@ -1719,11 +1744,16 @@ def apply_taps(conn, payload, anki_call=None, watched=True):
         # mark set (so card selection sees every k/h), so the same tap arrives
         # again with every later change. One tap on one word in one episode is
         # one piece of evidence — never let re-sent snapshots stack weight.
-        if conn.execute(
-            """SELECT 1 FROM evidence
+        again = conn.execute(
+            """SELECT id FROM evidence
                WHERE lemma = ? AND kind = ? AND source = ? AND episode_id IS ?""",
             (lemma, kind, source, episode_id),
-        ).fetchone():
+        ).fetchone()
+        if again:
+            # …unless this batch says the mark was just made (✓ → ✗ → ✓ in
+            # one episode): then it is the latest word on it, not a re-send
+            if (lemma, kind) in changed:
+                conn.execute("UPDATE evidence SET ts = ? WHERE id = ?", (ts, again["id"]))
             continue
         context = None
         if verdict == "k" and kind != "grammar":
@@ -1764,6 +1794,10 @@ def apply_taps(conn, payload, anki_call=None, watched=True):
     result = {"batch_id": batch_id, "episode_id": episode_id, "interest": interest,
               "applied": applied, "lookups": lookups, "lookup_defers": lookup_defers,
               "duplicate": False}
+    # the marked words' own rows, now: what a tap changes is one word
+    touched = {e[0] for e in [*payload.get("taps", []), *(payload.get("lookups") or [])]
+               if isinstance(e, (list, tuple)) and e and isinstance(e[0], str)}
+    result["promote"] = promote(conn, keys=touched)
     if episode_id and watched:
         # Pasting a prep doc's corrections is proof you watched it (P5).
         try:
@@ -1913,7 +1947,7 @@ def _record_confirm(conn, key, source, kind="word"):
     """Append one confirm_known / confirm_defer evidence row for an item the
     exposure heuristic surfaced. The key is the word lemma, phrase headword,
     or grammar pattern; kind routes it to the right projection at promote.
-    Caller should `promote` after."""
+    Projects the item's row before returning."""
     ts = now_iso()
     context = None
     if kind != "grammar":
@@ -1924,7 +1958,7 @@ def _record_confirm(conn, key, source, kind="word"):
         """INSERT INTO evidence (lemma, kind, source, polarity, weight, episode_id, context, ts)
            VALUES (?, ?, ?, ?, ?, NULL, ?, ?)""",
         (key, kind, source, POLARITY[source], WEIGHT[source], context, ts))
-    conn.commit()
+    promote(conn, keys=[key])
 
 
 def confirm_known_lemma(conn, key, kind="word"):
@@ -2279,6 +2313,13 @@ def _judge(evs, theta, spread_needed, in_anki_known=False, plays=None, pos=None,
     last_negative = max((e["ts"] for e in negatives), default=None)
     last_positive = max((e["ts"] for e in deliberate), default=None)
 
+    # The latest mark wins (one list per word): a ★ made after the word was
+    # called known takes it back to "want to know"; a ✗ after a ★ ends the ★.
+    last_star = max((e["ts"] for e in evs if e["source"] == "tap_interest"), default=None)
+    last_cross = max((e["ts"] for e in evs if e["source"] == "tap_unknown"), default=None)
+    starred = last_star is not None and (last_cross is None or last_star >= last_cross)
+    star_retracts = starred and last_positive is not None and last_star > last_positive
+
     needs_review = 0
     confirm_candidate = 0
     cleared_bar = q_count >= theta and q_spread >= spread_needed
@@ -2306,7 +2347,8 @@ def _judge(evs, theta, spread_needed, in_anki_known=False, plays=None, pos=None,
         # deferred words came back "yes" 13 times in 73).
         if not context_ok:
             return 0
-        last_defer = max((e["ts"] for e in defers), default=None)
+        last_defer = max([e["ts"] for e in defers] + ([last_star] if star_retracts else []),
+                         default=None)
         if last_defer is None:
             return 1
         fresh = [e for e in qualifying if e["ts"] > last_defer]
@@ -2326,6 +2368,10 @@ def _judge(evs, theta, spread_needed, in_anki_known=False, plays=None, pos=None,
         # the next encounter is the self-test. ✗ itself never snoozes.
         if cleared_bar:
             confirm_candidate = _candidate()
+    elif star_retracts:
+        status = "learning"  # blue again only once it re-earns the bar from here
+        if cleared_bar:
+            confirm_candidate = _candidate()
     elif taps_known or imports or confirms:
         status = "known"
     elif cleared_bar:
@@ -2343,6 +2389,8 @@ def _judge(evs, theta, spread_needed, in_anki_known=False, plays=None, pos=None,
         "status": status,
         "needs_review": needs_review,
         "confirm_candidate": confirm_candidate,
+        "starred": int(starred),
+        "rejected": int(status != "known" and last_cross is not None),
         "confidence": max(-1.0, min(1.0, signed / 6.0)),
         "exposure_count": len(active_exposures),
         "episode_spread": len({e["episode_id"] for e in active_exposures}),
@@ -2360,8 +2408,15 @@ def _judge(evs, theta, spread_needed, in_anki_known=False, plays=None, pos=None,
     }
 
 
-def promote(conn, anki_known=None):
-    """Recompute the projections (lemmas for word/phrase evidence,
+def promote(conn, anki_known=None, keys=None):
+    """Bring the word rows in line with the evidence log. `keys` (words,
+    phrase headwords, grammar patterns) recomputes just those items — what a
+    tap does; None recomputes everything and refits the scorer when due.
+    Either way the verdicts are worked out first and only rows that changed
+    are written, so the write lock is held briefly, and the `list` column
+    (ledger/wordlists.py) is refreshed before the commit.
+
+    Recompute the projections (lemmas for word/phrase evidence,
     grammar_points for grammar evidence) from the append-only evidence log.
     One rule order for every item kind — first match wins:
 
@@ -2376,6 +2431,8 @@ def promote(conn, anki_known=None):
        have met often enough lands it on the think-you-know list, and one on
        a frequent word lets it fall into the should-know window (should_know
        reads status ≠ known), instead of leaving it in an unlisted limbo.
+       A ★ newer than the last positive retracts "known" the same way: the
+       word goes to the want-to-know list, not to blue.
     2. tap_known / confirm_known / import (bulk-seeded external list) → known.
        An import is weaker than a tap: a fresh negative demotes it without
        needs_review.
@@ -2398,26 +2455,36 @@ def promote(conn, anki_known=None):
     activate_played_episodes(conn)
     plays = episode_plays(conn)
     coverage = load_coverage(conn)
-    model = _maybe_refit(conn)
-    rows = conn.execute(
+    model = _maybe_refit(conn) if keys is None else load_confirm_model(conn)
+    if keys is not None:
+        keys = {k for k in keys if k}
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")  # read-judge-write as one step
+    seen_to = conn.execute("SELECT COALESCE(MAX(id), 0) FROM evidence").fetchone()[0]
+
+    def fetch(sql, col, tail=""):
+        """All rows, or just those of `keys`."""
+        if keys is None:
+            return conn.execute(sql + tail).fetchall()
+        return [r for part, q in wordlists.chunks(keys)
+                for r in conn.execute(f"{sql} WHERE {col} IN ({q}){tail}", part)]
+
+    rows = fetch(
         """SELECT e.id, e.lemma, e.kind, e.source, e.ts, e.context, e.episode_id,
                   COALESCE(ep.watched, 0) AS watched
-           FROM evidence e LEFT JOIN episodes ep ON ep.id = e.episode_id
-           ORDER BY e.lemma, e.ts"""
-    ).fetchall()
-
-    freq = dict(conn.execute("SELECT lemma, rank FROM freq").fetchall())
-    pos_by_lemma = {}
+           FROM evidence e LEFT JOIN episodes ep ON ep.id = e.episode_id""",
+        "e.lemma", " ORDER BY e.lemma, e.ts")
+    freq = {r[0]: r[1] for r in fetch("SELECT lemma, rank FROM freq", "lemma")}
+    have = {r["lemma"]: r for r in fetch("SELECT * FROM lemmas", "lemma")}
+    have_grammar = {r["pattern"]: r for r in fetch("SELECT * FROM grammar_points", "pattern")}
+    pos_by_lemma = {k: r["pos"] for k, r in have.items()}
     prev_status = {}  # what the projection said before this pass (status_log)
-    for r in conn.execute("SELECT lemma, pos, status FROM lemmas"):
-        pos_by_lemma[r["lemma"]] = r["pos"]
-        prev_status[("word", r["lemma"])] = r["status"]
-        prev_status[("phrase", r["lemma"])] = r["status"]
-    for r in conn.execute("SELECT pattern, status FROM grammar_points"):
-        prev_status[("grammar", r["pattern"])] = r["status"]
+    for k, r in have.items():
+        prev_status[("word", k)] = prev_status[("phrase", k)] = r["status"]
+    for k, r in have_grammar.items():
+        prev_status[("grammar", k)] = r["status"]
     ep_kinds = dict(conn.execute("SELECT id, kind FROM episodes").fetchall())
-    grammar_prior = {r[0]: (r[1], r[2]) for r in conn.execute(
-        "SELECT pattern, level, corpus_per_10k FROM grammar_points")}
+    grammar_prior = {k: (r["level"], r["corpus_per_10k"]) for k, r in have_grammar.items()}
 
     # A grammar pattern that happens to share a string with a word keeps its
     # own evidence (its own table). Word and phrase evidence for one headword
@@ -2432,7 +2499,7 @@ def promote(conn, anki_known=None):
 
     ts_now = now_iso()
     grammar_seen = 0
-    transitions = 0
+    judged = []  # (kind, key, verdict, evidence) — nothing is written until all are in
     for (kind, lemma), evs in by_key.items():
         if kind == "grammar":
             theta, spread_needed = grammar_theta_for(*grammar_prior.get(lemma, (None, None)))
@@ -2445,29 +2512,9 @@ def promote(conn, anki_known=None):
             # Until the app records a deliberate look at a pattern, blue is
             # withheld; ✓ in the popup remains the way to known.
             v["confirm_candidate"] = 0
-            transitions += _log_status(conn, kind, lemma, prev_status, v["status"],
-                                       evs, ep_kinds, ts_now)
-            conn.execute(
-                """INSERT INTO grammar_points (pattern, status, confidence,
-                       exposure_count, episode_spread, needs_review,
-                       confirm_candidate, first_seen, last_seen, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(pattern) DO UPDATE SET
-                       status = excluded.status,
-                       confidence = excluded.confidence,
-                       exposure_count = excluded.exposure_count,
-                       episode_spread = excluded.episode_spread,
-                       needs_review = excluded.needs_review,
-                       confirm_candidate = excluded.confirm_candidate,
-                       first_seen = COALESCE(grammar_points.first_seen, excluded.first_seen),
-                       last_seen = excluded.last_seen,
-                       updated_at = excluded.updated_at""",
-                (lemma, v["status"], v["confidence"], v["exposure_count"],
-                 v["episode_spread"], v["needs_review"], v["confirm_candidate"],
-                 v["first_seen"], v["last_seen"], ts_now))
             grammar_seen += 1
+            judged.append((kind, lemma, v, evs))
             continue
-
         # the row's kind: a word if any evidence row says so, else a phrase
         kind = "word" if any(e["kind"] == "word" for e in evs) else "phrase"
         # freq only ever keys single Sudachi lemmas, so a phrase headword
@@ -2479,70 +2526,91 @@ def promote(conn, anki_known=None):
                    model=model if kind == "word" else None, freq_rank=freq_rank,
                    lemma=lemma, coverage=coverage, ep_kinds=ep_kinds)
         # laughter / filler / fragments are not vocabulary: never blue, the
-        # same rule the should-know window applies (_NOT_VOCAB_*)
+        # same rule the should-know window applies
         if v["confirm_candidate"] and kind == "word" and (
-                pos_by_lemma.get(lemma) in _NOT_VOCAB_POS or _NOT_VOCAB_RE.search(lemma)):
+                pos_by_lemma.get(lemma) in wordlists.NOT_VOCAB_POS
+                or wordlists.NOT_VOCAB_RE.search(lemma)):
             v["confirm_candidate"] = 0
-        transitions += _log_status(conn, kind, lemma, prev_status, v["status"],
-                                   evs, ep_kinds, ts_now)
-        conn.execute(
-            """INSERT INTO lemmas (lemma, kind, freq_rank, status, confidence,
-                                   exposure_count, episode_spread, seen_active,
-                                   seen_passive, lookups, lookups_listed, confirm_score,
-                                   seen_by_mode, needs_review, confirm_candidate,
-                                   first_seen, last_seen, updated_at,
-                                   seen_read, lookups_by_mode, first_medium)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(lemma) DO UPDATE SET
-                   freq_rank = excluded.freq_rank,
-                   status = excluded.status,
-                   confidence = excluded.confidence,
-                   exposure_count = excluded.exposure_count,
-                   episode_spread = excluded.episode_spread,
-                   seen_active = excluded.seen_active,
-                   seen_passive = excluded.seen_passive,
-                   lookups = excluded.lookups,
-                   lookups_listed = excluded.lookups_listed,
-                   confirm_score = excluded.confirm_score,
-                   seen_by_mode = excluded.seen_by_mode,
-                   needs_review = excluded.needs_review,
-                   confirm_candidate = excluded.confirm_candidate,
-                   first_seen = COALESCE(lemmas.first_seen, excluded.first_seen),
-                   last_seen = excluded.last_seen,
-                   updated_at = excluded.updated_at,
-                   seen_read = excluded.seen_read,
-                   lookups_by_mode = excluded.lookups_by_mode,
-                   first_medium = excluded.first_medium
-               """,
-            (lemma, kind, freq_rank, v["status"], v["confidence"],
-             v["exposure_count"], v["episode_spread"], v["seen_active"],
-             v["seen_passive"], v["lookups"], v["lookups_listed"], v["confirm_score"],
-             v["seen_by_mode"], v["needs_review"], v["confirm_candidate"],
-             v["first_seen"], v["last_seen"], ts_now,
-             v["seen_read"], v["lookups_by_mode"], v["first_medium"]),
-        )
+        v["freq_rank"] = freq_rank
+        judged.append((kind, lemma, v, evs))
 
-    # Heal grammar rows whose evidence vanished (episode purge): back to the
-    # seeded baseline. Guarded so untouched taxonomy rows aren't rewritten
-    # every promote.
-    evidenced_patterns = [k for (kind, k) in by_key if kind == "grammar"]
-    qmarks = ",".join("?" * len(evidenced_patterns)) or "''"
-    conn.execute(
-        f"""UPDATE grammar_points
-            SET status='unknown', confidence=0, exposure_count=0,
-                episode_spread=0, needs_review=0, confirm_candidate=0
-            WHERE pattern NOT IN ({qmarks})
-              AND (status != 'unknown' OR exposure_count != 0
-                   OR confirm_candidate != 0 OR needs_review != 0)""",
-        evidenced_patterns)
+    # A full pass judges for many seconds without the lock. Whatever moved in
+    # the meantime (a tap projects its own word at once) is newer than this
+    # verdict: leave those rows alone and judge them again at the end.
+    again = set()
+    if keys is None:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        again |= {r[0] for r in conn.execute(
+            "SELECT DISTINCT lemma FROM evidence WHERE id > ?", (seen_to,))}
+        for table, col, old in (("lemmas", "lemma", have),
+                                ("grammar_points", "pattern", have_grammar)):
+            again |= {r[0] for r in conn.execute(f"SELECT * FROM {table}")
+                      if (o := old.get(r[col])) is None or tuple(o) != tuple(r)}
+    transitions = 0
+    for kind, key, v, evs in judged:
+        if key in again:
+            continue
+        transitions += _log_status(conn, kind, key, prev_status, v["status"], evs, ep_kinds, ts_now)
+        if kind == "grammar":
+            _write_row(conn, "grammar_points", "pattern", key, have_grammar.get(key),
+                       {f: v[f] for f in _GRAMMAR_FIELDS}, ts_now)
+        else:
+            _write_row(conn, "lemmas", "lemma", key, have.get(key), v, ts_now, kind=kind)
+
+    # Rows whose evidence vanished (episode purge) go back to the baseline.
+    judged_words = {k for (kind, k) in by_key if kind != "grammar"}
+    judged_patterns = {k for (kind, k) in by_key if kind == "grammar"}
+    for k, r in have.items():
+        if k not in judged_words and k not in again and (r["starred"] or r["rejected"]):
+            conn.execute("UPDATE lemmas SET starred = 0, rejected = 0 WHERE lemma = ?", (k,))
+    for k, r in have_grammar.items():
+        if k not in judged_patterns and k not in again and (
+                r["status"] != "unknown" or r["exposure_count"] or r["confirm_candidate"]
+                or r["needs_review"] or r["starred"] or r["rejected"]):
+            conn.execute(
+                """UPDATE grammar_points
+                   SET status='unknown', confidence=0, exposure_count=0, episode_spread=0,
+                       needs_review=0, confirm_candidate=0, starred=0, rejected=0
+                   WHERE pattern = ?""", (k,))
+    moved = wordlists.refresh(conn, keys, ts_now)
+    if keys is None:
+        conn.execute("INSERT OR REPLACE INTO ledger_meta VALUES "
+                     "('full_promote_at', CAST(strftime('%s', 'now') AS INTEGER))")
     conn.commit()
+    if again:
+        moved += promote(conn, keys=again)["list_changes"]
 
     counts = dict(conn.execute(
         "SELECT status, COUNT(*) FROM lemmas GROUP BY status").fetchall())
     return {"lemmas_recomputed": len(by_key) - grammar_seen,
             "grammar_recomputed": grammar_seen,
             "status_transitions": transitions,
+            "list_changes": moved,
             "status_counts": counts}
+
+
+_GRAMMAR_FIELDS = ("status", "confidence", "exposure_count", "episode_spread", "needs_review",
+                   "confirm_candidate", "starred", "rejected", "first_seen", "last_seen")
+
+
+def _write_row(conn, table, key_col, key, old, fields, ts, kind=None):
+    """Write one projected row, if anything on it changed. `kind` and
+    first_seen are kept from the existing row."""
+    if old is not None:
+        fields = {f: v for f, v in fields.items()
+                  if old[f] != v and not (f == "first_seen" and old[f])}
+        if not fields:
+            return
+        sets = ", ".join(f"{f} = ?" for f in fields)
+        conn.execute(f"UPDATE {table} SET {sets}, updated_at = ? WHERE {key_col} = ?",
+                     (*fields.values(), ts, key))
+        return
+    cols = {key_col: key, **fields, "updated_at": ts}
+    if kind:
+        cols["kind"] = kind
+    conn.execute(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                 tuple(cols.values()))
 
 
 _PASSIVE_SOURCES = frozenset(("exposure", "lookup", "tap_interest"))
@@ -2809,73 +2877,22 @@ def import_anki(conn, cfg):
 
 
 def active_interest(conn, known=()):
-    """The standing "words I want to learn" set (tap_interest), minus lemmas
-    the user now knows. Persists across episodes and *through* card minting —
-    a wanted word keeps being highlighted and prioritized until it's known
-    (the user's rule). If its card was later deleted (cards.deleted_at, set by
-    poll_lapses), the re-mine guard in tools.coverage reopens it, so selection
-    will mint a fresh one.
-
-    Retirement reads the ledger `lemmas` projection (status='known') — cheap,
-    no AnkiConnect, so this stays usable in hot read paths (GET /transcript).
-    `known` optionally adds extra known lemmas the caller already has in hand.
-
-    Graduation (LIVE_REVIEW.md §3): a wanted word whose exposures cleared θ
-    is a confirm candidate — it has moved on to the "think you know" list
-    and leaves this one. A "not yet" answer clears the candidate flag, and
-    the word is back here."""
-    interested = {r[0] for r in conn.execute(
-        "SELECT DISTINCT lemma FROM evidence "
-        "WHERE source = 'tap_interest' AND kind != 'grammar'")}
-    graduated = {r[0] for r in conn.execute(
-        "SELECT lemma FROM lemmas WHERE status = 'known' OR confirm_candidate = 1")}
-    return interested - graduated - set(known)
+    """The "want to know" list ★ (words and phrases): starred, and not yet
+    known or promoted to think-you-know. Persists across episodes and through
+    card minting. `known` optionally drops lemmas the caller knows of."""
+    return (wordlists.on_list(conn, "interest")
+            | wordlists.on_list(conn, "interest", "phrase")) - set(known)
 
 
-# Frequency-table rows that aren't vocabulary: laughter / filler transcribed
-# as tokens (ハハハ, フフッ, う~ん) and truncated fragments (ちょっ). Kept in
-# the corpus ranks — they are genuinely frequent — but never worth painting.
-_NOT_VOCAB_RE = re.compile(r"[~〜]|[っッ]$")
-_NOT_VOCAB_POS = frozenset(("感動詞",))
-
-
-def should_know(conn, n=100):
-    """The "you should know this" list (LIVE_REVIEW.md §3): the n most
-    frequent corpus lemmas (show-penetration ranks, not the Leeds fallback)
-    that are not known, not already awaiting a confirm (blue), and not
-    starred (★ is the user's own list and wins). A rolling window — as
-    words graduate by ✓ / ★ / promotion the next ranks slide in. Ordered by
-    rank so callers can keep the order."""
-    interest = active_interest(conn)
-    rows = conn.execute(
-        """SELECT f.lemma, l.pos FROM freq f
-           LEFT JOIN lemmas l ON l.lemma = f.lemma
-           WHERE f.source = 'show_graph'
-             AND COALESCE(l.status, 'unknown') != 'known'
-             AND COALESCE(l.confirm_candidate, 0) = 0
-           ORDER BY f.rank LIMIT ?""", (max(n * 4, 50),)).fetchall()
-    out = []
-    for lemma, pos in rows:
-        if lemma in interest or pos in _NOT_VOCAB_POS or _NOT_VOCAB_RE.search(lemma):
-            continue
-        out.append(lemma)
-        if len(out) >= n:
-            break
-    return out
+def should_know(conn, n=None):
+    """The "should know" list (LIVE_REVIEW.md §3), most frequent first."""
+    return wordlists.should_know_window(conn, n)
 
 
 def marked_unknown(conn, kind="word"):
-    """Items the user has explicitly ✗'d (tap_unknown) and not since re-claimed
-    as known (status ≠ known — a later ✓ / confirm wins at promote). The paint
-    endpoint ships this so the phone can *un*-know a token whose sidecar `k`
-    flag froze back when coverage still believed the word was known: the
-    live paint's `known` list is additive, so without this a ✗ would never
-    reach the screen."""
+    """Items with a standing ✗ — marked unknown and not since re-claimed."""
     return {r[0] for r in conn.execute(
-        """SELECT DISTINCT e.lemma FROM evidence e
-           JOIN lemmas l ON l.lemma = e.lemma AND l.kind = e.kind
-           WHERE e.source = 'tap_unknown' AND e.kind = ? AND l.status != 'known'""",
-        (kind,))}
+        "SELECT lemma FROM lemmas WHERE rejected = 1 AND kind = ?", (kind,))}
 
 
 def confirm_words(conn):
@@ -2932,23 +2949,10 @@ def confirm_grammar(conn):
 
 
 def grammar_lists(conn):
-    """The grammar axis's paint lists (GET /episodes/{id}/paint), the
-    grammar_points analogue of known_words / confirm_words / active_interest
-    / marked_unknown: `known` (status = known), `confirm` (awaiting a
-    yes/no), `interest` (★'d, not yet known or in the queue) and `unknown`
-    (✗'d and not since re-claimed). Callers narrow to one episode."""
-    known = {r[0] for r in conn.execute(
-        "SELECT pattern FROM grammar_points WHERE status = 'known'")}
-    confirm = confirm_grammar(conn)
-    interest = {r[0] for r in conn.execute(
-        "SELECT DISTINCT lemma FROM evidence WHERE kind = 'grammar' "
-        "AND source = 'tap_interest'")} - known - confirm
-    unknown = {r[0] for r in conn.execute(
-        """SELECT DISTINCT e.lemma FROM evidence e
-           JOIN grammar_points g ON g.pattern = e.lemma
-           WHERE e.kind = 'grammar' AND e.source = 'tap_unknown'
-             AND g.status != 'known'""")}
-    return {"known": known, "confirm": confirm, "interest": interest, "unknown": unknown}
+    """The grammar patterns by list, plus `unknown` = those with a standing ✗."""
+    return {**{n: wordlists.on_list(conn, n, "grammar") for n in ("known", "confirm", "interest")},
+            "unknown": {r[0] for r in conn.execute(
+                "SELECT pattern FROM grammar_points WHERE rejected = 1")}}
 
 
 def grammar_statuses(conn, keys):

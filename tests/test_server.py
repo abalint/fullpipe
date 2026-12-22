@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fastapi.testclient import TestClient
 
 from ledger import ledgerctl as lc
+from ledger import wordlists  # noqa: E402
 from server import jobqueue as q
 from server.app import create_app, queue_db_path
 from server.worker import (max_height, normalize_video, scan_stage2,
@@ -359,6 +360,21 @@ class TestRoutes(ServerTestBase):
         # here and it is blue, so nothing qualifies
         self.assertEqual(data["should_know"], [])
 
+    def test_words_is_one_table_for_every_episode(self):
+        """GET /words: item → list, no episode in it; `rev` answers "same"."""
+        def tap(ep, w, m):
+            self.client.post("/taps", headers=self.auth, json={
+                "episode_id": ep, "batch_id": f"{ep}{w}{m}", "taps": [[w, m]]})
+        tap("ep_a", "設計", "h")
+        d = self.client.get("/words", headers=self.auth).json()
+        self.assertEqual(d["words"]["設計"], "interest")
+        self.assertEqual(self.client.get(f"/words?rev={d['rev']}", headers=self.auth).json(),
+                         {"rev": d["rev"], "same": True})
+        tap("ep_b", "設計", "k")
+        d2 = self.client.get(f"/words?rev={d['rev']}", headers=self.auth).json()
+        self.assertEqual(d2["words"]["設計"], "known")
+        self.assertEqual(self.client.get("/words").status_code, 401)
+
     def test_paint_state_is_live(self):
         """GET /episodes/{id}/paint: the ledger's lists as of NOW, narrowed to
         this episode — a word tapped known elsewhere shows up as known here
@@ -380,6 +396,7 @@ class TestRoutes(ServerTestBase):
         for pat, cand in (("〜てしまう", 1), ("〜てくる", 1), ("〜ながら", 0)):
             conn.execute("INSERT INTO grammar_points (pattern, status, confirm_candidate, "
                          "updated_at) VALUES (?, 'learning', ?, 'now')", (pat, cand))
+        wordlists.refresh(conn, ["犬", "蝶", "〜てしまう", "〜てくる"])
         conn.commit()
         conn.close()
         data = self.client.get(f"/episodes/{EP}/paint", headers=self.auth).json()

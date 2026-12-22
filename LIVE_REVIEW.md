@@ -67,8 +67,11 @@ pipe is the whole engine — §4 fixes it.
 
 ## 3. List definitions (server)
 
-All three are ledger reads narrowed per episode by the existing
-`GET /episodes/{id}/paint`; the phone gets a fourth field.
+**Since 2026-12-22 a word is on exactly one list, and the list is a column on
+its row** (`lemmas.list`, `ledger/wordlists.py`): known → think you know → ★ →
+should know → unknown, first that applies. A mark re-judges that word at once;
+nothing is kept per episode, and every surface colours by looking the word up
+(`GET /words`, MOBILE.md). The definitions below say what puts a word on each.
 
 ```
 known         = lemmas.status='known'                                   (unchanged)

@@ -29,7 +29,7 @@ from engine import grammar as G  # noqa: E402
 from engine.lemma import (  # noqa: E402
     build_phrase_index, is_multi_token, match_phrase_units, phrase_span, tokenize)
 from engine.paths import ffprobe_path  # noqa: E402
-from ledger import ledgerctl as lc  # noqa: E402
+from ledger import ledgerctl as lc, wordlists  # noqa: E402
 from lib_config import load_config  # noqa: E402
 from server import jobqueue as q  # noqa: E402
 from server.worker import Worker  # noqa: E402
@@ -266,6 +266,7 @@ class _Purger:
         """Unwind a batch; returns the items that lost the lock (retry later)."""
         conn = lc.open_db(self.cfg["ledger_db"])
         done, retry = [], []
+        touched = set()  # the words that lost evidence
         try:
             for item in batch:
                 ep, behavior, _ = item
@@ -277,7 +278,7 @@ class _Purger:
                             if ep in self._owed:
                                 self._owed[ep] = None
                         item = (ep, None, item[2])
-                    lc.purge_episode(conn, ep, recompute=False)
+                    lc.purge_episode(conn, ep, recompute=False, touched=touched)
                     done.append(item)
                 except Exception as e:
                     try:
@@ -291,9 +292,9 @@ class _Purger:
                         done.append(item)
             if done:
                 try:
-                    lc.promote(conn)
+                    lc.promote(conn, keys=touched)
                 except Exception as e:
-                    # the unwinds are committed; the next pass's promote heals it
+                    # the unwinds are committed; the daily full pass heals it
                     print(f"ledger promote after purge failed: {str(e)[:200]}", file=sys.stderr)
         finally:
             try:
@@ -310,6 +311,74 @@ class _Purger:
             print(f"ledger purge: {len(retry)} waiting on the lock, retry in "
                   f"{self.RETRY_S}s", file=sys.stderr)
         return retry
+
+
+class _Projector:
+    """Keeps the word rows current with what was watched, off the request
+    path. A sitting changes how often its episode's words were met, so those
+    words are projected a few seconds after it lands (a burst of checkpoints
+    is one pass). Once a day everything is recomputed from the evidence log,
+    in its own process so the server stays responsive."""
+    DEBOUNCE_S = 5
+    FULL_EVERY_S = 24 * 3600
+
+    def __init__(self, cfg, background=True):
+        self.cfg, self.background = cfg, background
+        self._due, self._wake, self._lock = set(), threading.Event(), threading.Lock()
+        if background:
+            threading.Thread(target=self._run, name="projector", daemon=True).start()
+
+    def submit(self, episode_id):
+        if not episode_id:
+            return
+        with self._lock:
+            self._due.add(episode_id)
+        if self.background:
+            self._wake.set()
+        else:
+            self._pass()
+
+    def _pass(self):
+        with self._lock:
+            due, self._due = self._due, set()
+        if not due:
+            return
+        try:
+            conn = lc.open_db(self.cfg["ledger_db"])
+            try:
+                items = set().union(*(lc.episode_items(conn, ep) for ep in due))
+                if items:
+                    lc.promote(conn, keys=items)
+            finally:
+                conn.close()
+        except Exception as e:  # locked, mostly: these words go with the next pass
+            print(f"projection failed: {str(e)[:200]}", file=sys.stderr)
+            with self._lock:
+                self._due |= due
+
+    def _full_if_due(self):
+        conn = lc.open_db(self.cfg["ledger_db"])
+        try:
+            row = conn.execute(
+                "SELECT value FROM ledger_meta WHERE key = 'full_promote_at'").fetchone()
+        finally:
+            conn.close()
+        if row is None or time.time() - row[0] >= self.FULL_EVERY_S:
+            subprocess.run([sys.executable, "-m", "ledger.ledgerctl",
+                            "--db", str(self.cfg["ledger_db"]), "promote"],
+                           cwd=str(Path(__file__).resolve().parent.parent), stdout=subprocess.DEVNULL, check=False)
+
+    def _run(self):
+        while True:
+            self._wake.wait(600)
+            if self._wake.is_set():
+                time.sleep(self.DEBOUNCE_S)
+                self._wake.clear()
+            self._pass()
+            try:
+                self._full_if_due()
+            except Exception as e:
+                print(f"daily projection failed: {str(e)[:200]}", file=sys.stderr)
 
 
 def create_app(cfg, start_worker=True):
@@ -347,6 +416,7 @@ def create_app(cfg, start_worker=True):
             worker.stop()
 
     app = FastAPI(title="fullPipe sync server", lifespan=lifespan)
+    projector = app.state.projector = _Projector(cfg, background=start_worker)
     # The Capacitor webview is a different origin (https://localhost); the
     # tailnet + token are the actual access control, so CORS can be open.
     app.add_middleware(CORSMiddleware, allow_origins=["*"],
@@ -1059,6 +1129,19 @@ def create_app(cfg, start_worker=True):
                 "should_know": [l for l in should if l in here],
                 "sentences": [sent(s) for s in coverage["sentences"]]}
 
+    @app.get("/words", dependencies=[Depends(auth)])
+    def get_words(rev: int | None = None):
+        """The list every word is on — the phone's one source for colouring
+        (ledger/wordlists.py): `{rev, words, phrases, grammar}`, each
+        `{item: known|confirm|interest|should_know}`; an item that is absent
+        is unknown. Not per episode: a word is on one list everywhere. With
+        `rev` = the copy the phone holds and nothing moved since, just
+        `{rev, same: true}`."""
+        conn = ledger_conn()
+        if rev is not None and rev == wordlists.rev(conn):
+            return {"rev": rev, "same": True}
+        return wordlists.snapshot(conn)
+
     @app.get("/episodes/{episode_id}/paint", dependencies=[Depends(auth)])
     def get_paint(episode_id: str):
         """Live paint state for one episode/page — the ledger lists the app
@@ -1319,7 +1402,6 @@ def create_app(cfg, start_worker=True):
         conn = ledger_conn()
         result = lc.apply_taps(conn, payload, anki_call=None, watched=False)
         if not result["duplicate"]:
-            result["promote"] = lc.promote(conn)
             if q.is_text_kind(episode_id):
                 # pages / manga mint no cards: taps are pure ledger evidence,
                 # and the row's state stays put (read is the whole lifecycle)
@@ -1370,6 +1452,7 @@ def create_app(cfg, start_worker=True):
 
         error = None
         ungossed = []
+        evidence_to = lconn.execute("SELECT COALESCE(MAX(id), 0) FROM evidence").fetchone()[0]
         if picks:
             try:
                 from tools.deck import push_cards
@@ -1388,7 +1471,9 @@ def create_app(cfg, start_worker=True):
         except Exception:
             pass  # best-effort, as before: the next close-out catches up
         try:
-            lc.promote(lconn)
+            lc.promote(lconn, keys=lc.episode_items(lconn, episode_id) | {
+                r[0] for r in lconn.execute(
+                    "SELECT DISTINCT lemma FROM evidence WHERE id > ?", (evidence_to,))})
         except Exception as e:
             error = error or f"promote failed: {str(e)[:200]}"
         if ungossed and not error:
@@ -1526,6 +1611,8 @@ def create_app(cfg, start_worker=True):
         if (not result.get("duplicate") and body.get("kind") == "watch"
                 and (body.get("source") or "app") == "app"):
             clip_wake.set()  # newly heard lines: their clips can be cut / served
+        if not result.get("duplicate"):
+            projector.submit(body.get("episode_id"))  # its words were met again
         if not result.get("duplicate") and body.get("kind") in lc.ACTIVE_VIEW_KINDS:
             lc.activate_played_episodes(conn)
             ep = body.get("episode_id")
@@ -1654,7 +1741,7 @@ def create_app(cfg, start_worker=True):
             coverage, watched, jobs = _with_conns(plan)
             # warm the feed's ledger snapshot first: the first GET /clips
             # after a restart must not pay for it inside the phone's deadline
-            _with_conns(lambda: clips_tool.ledger_snapshot(cfg, ledger_conn(), fresh=True))
+            _with_conns(lambda: clips_tool.ledger_snapshot(cfg, ledger_conn()))
             cut = 0
             for job in jobs:
                 ep = job["episode_id"]
@@ -1960,8 +2047,6 @@ def create_app(cfg, start_worker=True):
         conn = ledger_conn()
         result = lc.apply_taps(conn, {"batch_id": body.get("batch_id"),
                                       "taps": [[lemma, mark]]}, watched=False)
-        if not result["duplicate"]:
-            lc.promote(conn)
         row = conn.execute("SELECT status FROM lemmas WHERE lemma = ?",
                            (lemma,)).fetchone()
         return {"lemma": lemma, "mark": mark,
@@ -2005,7 +2090,6 @@ def create_app(cfg, start_worker=True):
             lc.confirm_known_lemma(conn, key, kind=kind)
         else:
             lc.defer_known_lemma(conn, key, kind=kind)
-        lc.promote(conn)
         table, col = (("grammar_points", "pattern") if kind == "grammar"
                       else ("lemmas", "lemma"))
         row = conn.execute(

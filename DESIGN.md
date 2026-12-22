@@ -270,6 +270,13 @@ common unknowns are known" with a **per-lemma exposure threshold** scaled by `fr
 
 ### `promote` — derivation rules (first match wins)
 
+A mark, a confirm or a finished viewing re-judges only the items it touched
+(`promote(keys=…)`); the full pass over all evidence runs once a day and at
+close-outs' request, and gives the same answer. The result also sets the row's
+`list` (`ledger/wordlists.py`) — the one value every surface colours from.
+**The latest mark wins:** ✗ after ★ ends the ★; ★ after ✓ takes the word back
+from known to want-to-know.
+
 1. Fresh `tap_unknown` (newer than any positive) → **learning** (cancels known); set
    `needs_review` if a strong positive also exists. It cancels only the *claim*: if the
    item's qualifying exposures already clear rule 3's bar it is flagged

@@ -380,7 +380,7 @@ class DeckAndRenderTest(unittest.TestCase):
             """INSERT INTO evidence (lemma, kind, source, polarity, weight, ts)
                VALUES (?, 'word', 'tap_interest', 0, 0, ?)""",
             (lemma, lc.now_iso()))
-        self.conn.commit()
+        lc.promote(self.conn, keys=[lemma])
 
     def test_no_cap_every_pick_pushes(self):
         # No numeric budget anywhere: the whole (quality-curated) pool mints.

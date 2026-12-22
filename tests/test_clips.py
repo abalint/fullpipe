@@ -190,7 +190,7 @@ class ServerClipsTest(ServerTestBase):
             "INSERT INTO status_log (lemma, kind, from_status, to_status, ts) "
             "VALUES ('公園', 'word', 'learning', 'known', ?)", (now.isoformat(),))
         with unittest.mock.patch.object(lc, "known_words", lambda *_: {"公園"}):
-            snap = clips.ledger_snapshot(self.cfg, lconn, fresh=True)
+            snap = clips.ledger_snapshot(self.cfg, lconn)
             self.assertEqual(clips.feed(self.cfg, lconn)["clips"], [])
             got = clips.sync(self.cfg, lconn, have=[entry["id"]], limit=50)
             self.assertEqual([(c["id"], c["why"]) for c in got["clips"]], [(entry["id"], "fade")])

@@ -320,7 +320,7 @@ def load_targets(cfg):
 def target_words(cfg, conn):
     """The words the feed goes looking for lines for: ★ + should-know.
     (Also leaves the feed's ledger snapshot warm.)"""
-    snap = ledger_snapshot(cfg, conn, fresh=True)
+    snap = ledger_snapshot(cfg, conn)
     return set(snap["interest"]) | set(snap["should"])
 
 
@@ -506,50 +506,13 @@ def fade_due(known_at, shows, now, fade_days=FADE_DAYS):
     return "retired" if at is None else "due" if now >= at else "wait"
 
 
-_snap = {"at": 0.0, "key": None, "v": None, "busy": False}
-SNAPSHOT_TTL = 120.0   # seconds before a ledger snapshot is refreshed
-
-
-def _compute_snapshot(cfg, conn):
+def ledger_snapshot(cfg, conn):
+    """The ledger lists the feed reads, as of now — one indexed column on the
+    word rows (ledger/wordlists.py), so there is nothing to cache."""
     return {"known": lc.known_words(conn), "unknown": lc.marked_unknown(conn),
             "interest": lc.active_interest(conn),
-            "should": lc.should_know(conn, cfg.get("should_know_window", 100)),
+            "should": lc.should_know(conn, cfg.get("should_know_window")),
             "confirm": lc.confirm_words(conn)}
-
-
-def ledger_snapshot(cfg, conn, fresh=False):
-    """The ledger lists the feed reads — known / ✗'d / ★ / should-know /
-    think-you-know. Together they cost seconds on the live ledger
-    (2026-11-29: 4.4 s per feed, over the phone's 6 s limit while the cutter
-    ran), so a request never computes them when any snapshot exists: it is
-    served the one in hand and, past SNAPSHOT_TTL, a background thread
-    replaces it. The phone repaints its own fresh marks locally anyway.
-    `fresh` computes now, on the caller's thread (the sweep, the CLI)."""
-    import time
-    key = str(cfg.get("ledger_db"))
-    have = _snap["v"] is not None and _snap["key"] == key
-    if fresh or not have:
-        v = _compute_snapshot(cfg, conn)
-        _snap.update(at=time.time(), key=key, v=v)
-        return v
-    if time.time() - _snap["at"] >= SNAPSHOT_TTL and not _snap["busy"]:
-        _snap["busy"] = True
-
-        def refresh():
-            try:
-                c = lc.open_db(cfg["ledger_db"])
-                try:
-                    v = _compute_snapshot(cfg, c)
-                finally:
-                    c.close()
-                if _snap["key"] == key:
-                    _snap.update(at=time.time(), v=v)
-            except Exception as e:
-                print(f"clip snapshot refresh failed: {str(e)[:200]}", file=sys.stderr)
-            finally:
-                _snap["busy"] = False
-        threading.Thread(target=refresh, name="clip-snapshot", daemon=True).start()
-    return _snap["v"]
 
 
 def servable(cfg, conn, now=None, snap=None, horizon_days=0):
@@ -561,7 +524,7 @@ def servable(cfg, conn, now=None, snap=None, horizon_days=0):
     keeps them so they are there when their day comes)."""
     from datetime import datetime, timedelta, timezone
     now = now or datetime.now(timezone.utc)
-    snap = snap or ledger_snapshot(cfg, conn, fresh=True)
+    snap = snap or ledger_snapshot(cfg, conn)
     known = snap["known"] - snap["unknown"]
     coverage = lc.load_coverage(conn)
     watched = {r["id"] for r in conn.execute("SELECT id FROM episodes WHERE watched = 1")}

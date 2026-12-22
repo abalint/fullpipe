@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ledger import ledgerctl as lc
+from ledger import wordlists  # noqa: E402
 
 
 def _exposure_payload(episode_id, lemmas, other_unknown=0):
@@ -307,11 +308,11 @@ class LedgerTest(unittest.TestCase):
             "id": "w1", "episode_id": "e2", "kind": "watch", "day": "2026-09-23",
             "start": "2026-09-23T10:00:00Z", "secs": 100.0, "duration": 100.0,
             "modes": {"on": 100.0}, "played": [[0.0, 100.0]]})
-        lc.apply_taps(self.conn, {"episode_id": "manga_x_v01", "batch_id": "b1",
+        r = lc.apply_taps(self.conn, {"episode_id": "manga_x_v01", "batch_id": "b1",
                                   "taps": [["犬", "k", "", "none", "manga"]],
                                   "lookups": [["猫", 3, {"none": 3}, "word", {"manga": 2, "on": 1}]]})
-        r = lc.promote(self.conn)
-        self.assertEqual(r["status_transitions"], 1)  # 犬 → known
+        self.assertEqual(r["promote"]["status_transitions"], 1)  # 犬 → known
+        lc.promote(self.conn)
         rows = {r["lemma"]: dict(r) for r in self.conn.execute("SELECT * FROM lemmas")}
         cat = rows["猫"]
         self.assertEqual((cat["seen_active"], cat["seen_read"]), (5, 3))
@@ -1134,8 +1135,10 @@ class LedgerTest(unittest.TestCase):
         lc.promote(self.conn)
         self.assertIn("設計", lc.active_interest(self.conn))
         self.conn.execute("UPDATE lemmas SET confirm_candidate = 1 WHERE lemma = '設計'")
+        wordlists.refresh(self.conn, ["設計"])
         self.assertNotIn("設計", lc.active_interest(self.conn))
         self.conn.execute("UPDATE lemmas SET confirm_candidate = 0 WHERE lemma = '設計'")
+        wordlists.refresh(self.conn, ["設計"])
         self.assertIn("設計", lc.active_interest(self.conn))
 
     def test_should_know_window(self):
@@ -1152,9 +1155,9 @@ class LedgerTest(unittest.TestCase):
         lc.apply_taps(self.conn, {"episode_id": "e1", "batch_id": "bs",
                                   "taps": [["設計", "h"]]})  # ★ → out
         lc.promote(self.conn)
-        self.conn.execute("INSERT INTO lemmas (lemma, pos, updated_at) "
+        self.conn.execute("INSERT OR REPLACE INTO lemmas (lemma, pos, updated_at) "
                           "VALUES ('ハハハ', '感動詞', 'now')")  # interjection → out
-        self.conn.execute("INSERT INTO lemmas (lemma, kind, status, confirm_candidate, "
+        self.conn.execute("INSERT OR REPLACE INTO lemmas (lemma, kind, status, confirm_candidate, "
                           "updated_at) VALUES ('犬', 'word', 'learning', 1, 'now')")  # blue → out
         self.assertEqual(lc.should_know(self.conn, 5), ["猫", "魚"])
         self.assertEqual(lc.should_know(self.conn, 1), ["猫"])
