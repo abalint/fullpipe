@@ -363,7 +363,8 @@ down** (folded; still downloadable) · **Still preparing** (folded). Being on th
 phone beats a 👎. "Last played" needs 5 min of the app's own watching in a day,
 so the Clips feed's 30 s plays don't reorder anything. A shelf shows 12 until
 "show all". Pictures: `GET /series/{slug}/poster` (`tools/posters.py`), a frame
-of the first episode, cut on first request into `<work_dir>/series_posters/`.
+of the first episode, cut on first request into `<work_dir>/series_posters/`; the phone downloads each
+once into app storage (`posters.ts` — its webview drops plain-http `<img>`s).
 The uncurated list: `GET /series/library` (`tools/holdings.py`) →
 `{items: [{title, year, kind, episodes}], scanning}`, a read-only walk of the
 library's `anime/`, `anime/retro/` and `drama/` minus every ingested
